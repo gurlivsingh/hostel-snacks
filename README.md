@@ -23,6 +23,8 @@ There is no server of our own. The website calls the database functions directly
 4. That places the order. The admin page gets a live alert (with an optional sound) with their name, UPI name and items. There is no confirm step.
 5. Optionally move the order through Preparing → Ready → Completed. Their page updates within a few seconds.
 
+**WhatsApp alerts.** You can also get each paid order on WhatsApp, even with the admin page closed. In admin **Settings → WhatsApp alerts**: save +34 644 91 96 80 (CallMeBot, free for personal use) in your contacts, send it "I allow callmebot to send me messages", paste the key it replies with, save, and press **Send test message**. The database sends the alert itself (Supabase `pg_net`), and the key never reaches the browser. CallMeBot sees each alert's text (order, name, phone, items).
+
 The site can't see your bank account and anyone can press "I've paid", so **check their screenshot (or your UPI app) before handing over snacks**. There is no limit on unpaid orders per phone; only a store-wide cap of 60 orders per 10 minutes against floods. Refunds are manual: if you cancel an order that was paid, send the money back by UPI yourself.
 
 ### Stock is yours to change
@@ -108,6 +110,7 @@ npm run db
 - stock edits: never negative, stale edits refused, history recorded (including text like ₹ and −)
 - products and categories: create, edit, protected delete, hidden products really hidden
 - one phone number can place as many orders as it likes
+- the WhatsApp alert: sent once when an order is paid, with the right text; the key is never returned to the browser
 
 Type-check the website with `npx -w web tsc --noEmit`.
 

@@ -7,6 +7,7 @@ import { ImageInput } from './Products'
 type StoreSettings = {
   storeName: string; logoUrl: string | null; hostelName: string; roomNumber: string; pickupInstructions: string
   contactNumber: string; upiId: string; upiName: string; isOpen: boolean; lowStockThreshold: number; minOrderValue: number
+  alertPhone: string; alertKeySet: boolean
 }
 
 export default function Settings() {
@@ -14,6 +15,8 @@ export default function Settings() {
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [alertKey, setAlertKey] = useState('')
+  const [testNote, setTestNote] = useState('')
   useEffect(() => { rpc<StoreSettings>('admin_settings').then(setForm, (e: Error) => setError(e.message)) }, [])
   if (!form) return error ? <Notice tone="error">{error}</Notice> : <Spinner />
 
@@ -24,12 +27,23 @@ export default function Settings() {
     setBusy(true)
     setError('')
     try {
-      setForm(await rpc<StoreSettings>('admin_save_settings', { p: { ...form, logoUrl: form!.logoUrl ?? '' } }))
+      setForm(await rpc<StoreSettings>('admin_save_settings', { p: { ...form, logoUrl: form!.logoUrl ?? '', alertKey } }))
+      setAlertKey('')
       setSaved(true)
     } catch (err) {
       setError((err as Error).message)
     }
     setBusy(false)
+  }
+
+  async function testAlert() {
+    setTestNote('')
+    try {
+      await rpc('admin_test_alert')
+      setTestNote('Sent. It should arrive on WhatsApp within a minute.')
+    } catch (err) {
+      setTestNote((err as Error).message)
+    }
   }
 
   return (
@@ -39,7 +53,7 @@ export default function Settings() {
       <section className="space-y-4">
         <h2 className="caption text-onyx">Store</h2>
         <Field label="Store name"><input className="input" value={form.storeName} onChange={(e) => set('storeName', e.target.value)} required maxLength={60} /></Field>
-        <Field label="Logo" hint="Square images look best. Upload needs CLOUDINARY_URL; otherwise paste a link.">
+        <Field label="Logo" hint="Square images look best.">
           <ImageInput value={form.logoUrl ?? ''} onChange={(url) => set('logoUrl', url || null)} />
         </Field>
         {form.logoUrl && <img src={form.logoUrl} alt="Logo preview" className="h-16 w-16 object-cover" />}
@@ -53,7 +67,7 @@ export default function Settings() {
         <h2 className="caption text-onyx">Pickup</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Hostel name"><input className="input" value={form.hostelName} onChange={(e) => set('hostelName', e.target.value)} maxLength={80} placeholder="e.g. Block B, Boys Hostel" /></Field>
-          <Field label="Pickup room number" hint="Shown to customers once you confirm their payment."><input className="input" value={form.roomNumber} onChange={(e) => set('roomNumber', e.target.value)} maxLength={20} placeholder="e.g. 214" /></Field>
+          <Field label="Pickup room number" hint="Shown to customers once they press I've paid."><input className="input" value={form.roomNumber} onChange={(e) => set('roomNumber', e.target.value)} maxLength={20} placeholder="e.g. 214" /></Field>
         </div>
         <Field label="Pickup instructions"><textarea className="input" rows={3} value={form.pickupInstructions} onChange={(e) => set('pickupInstructions', e.target.value)} maxLength={500} placeholder="e.g. Knock twice and show your order ID." /></Field>
         <Field label="Contact number"><input className="input" value={form.contactNumber} onChange={(e) => set('contactNumber', e.target.value)} inputMode="tel" maxLength={20} /></Field>
@@ -61,7 +75,7 @@ export default function Settings() {
 
       <section className="hairline space-y-4 border-t pt-8">
         <h2 className="caption text-onyx">UPI payments</h2>
-        <p className="text-sm text-espresso">Customers get a QR code for this UPI ID with their exact order amount filled in. Check every payment in your UPI app before confirming it under Orders.</p>
+        <p className="text-sm text-espresso">Customers get a QR code for this UPI ID with their exact order amount filled in. Anyone can press I've paid, so check their payment screenshot at pickup.</p>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Your UPI ID" hint="As shown in your UPI app, e.g. name@okaxis.">
             <input className="input" value={form.upiId} onChange={(e) => set('upiId', e.target.value.trim())} maxLength={100} autoCapitalize="none" spellCheck={false} placeholder="name@okaxis" />
@@ -70,6 +84,28 @@ export default function Settings() {
             <input className="input" value={form.upiName} onChange={(e) => set('upiName', e.target.value)} maxLength={60} />
           </Field>
         </div>
+      </section>
+
+      <section className="hairline space-y-4 border-t pt-8">
+        <h2 className="caption text-onyx">WhatsApp alerts</h2>
+        <p className="text-sm text-espresso">
+          Get a WhatsApp message every time someone presses I've paid. One-time setup: save <b className="text-onyx">+34 644 91 96 80</b> in your contacts,
+          send it <b className="text-onyx">I allow callmebot to send me messages</b> on WhatsApp, and paste the key it replies with below. Free service by CallMeBot.
+        </p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Your WhatsApp number" hint="With country code. Leave empty to turn alerts off.">
+            <input className="input" value={form.alertPhone} onChange={(e) => set('alertPhone', e.target.value)} inputMode="tel" maxLength={20} placeholder="+91 98765 43210" />
+          </Field>
+          <Field label="CallMeBot key" hint={form.alertKeySet ? 'A key is saved. Type a new one only to replace it.' : 'From the bot’s reply: "Your APIKEY is …"'}>
+            <input className="input" type="password" value={alertKey} onChange={(e) => { setAlertKey(e.target.value.trim()); setSaved(false) }} maxLength={100} autoComplete="off" spellCheck={false} placeholder={form.alertKeySet ? '••••••' : ''} />
+          </Field>
+        </div>
+        {form.alertKeySet && form.alertPhone && (
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" className="btn btn-sm" onClick={testAlert}>Send test message</button>
+            {testNote && <span className="text-sm text-espresso" aria-live="polite">{testNote}</span>}
+          </div>
+        )}
       </section>
 
       <section className="hairline space-y-4 border-t pt-8">

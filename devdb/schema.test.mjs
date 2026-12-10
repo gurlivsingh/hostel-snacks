@@ -32,6 +32,11 @@ alter table storage.objects enable row level security;
 grant usage on schema storage to anon, authenticated;
 grant select, insert on storage.objects to anon, authenticated;
 create publication supabase_realtime;
+-- pg_net stand-in: records what would be sent instead of calling the internet.
+create schema net;
+create table net.calls (url text, params jsonb);
+create function net.http_get(url text, params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000)
+  returns bigint language sql as $$ insert into net.calls values (url, params); select 1::bigint $$;
 `
 
 /** Runs one query as a Supabase role: 'anon', or 'authenticated' with a user id. */
@@ -205,4 +210,32 @@ test('products and categories: create, edit, protected delete', async () => {
 test('one phone can place as many unpaid orders as it likes', async () => {
   const maggi = await product('Maggi')
   for (let i = 0; i < 5; i++) await anon('create_order', 'Many', '9000000001', items([maggi.id, 1]))
+})
+
+test('WhatsApp alert goes to the owner when a customer presses I have paid', async () => {
+  const settings = await owner('admin_settings')
+  await rejects(owner('admin_test_alert'), /Save your WhatsApp number/)
+  await rejects(anon('send_whatsapp', 'hi'), /permission denied/)
+  await rejects(owner('admin_save_settings', JSON.stringify({ ...settings, alertPhone: '12345' })), /country code/)
+  let saved = await owner('admin_save_settings', JSON.stringify({ ...settings, alertPhone: '98765 43210', alertKey: 'abc123' }))
+  assert.equal(saved.alertPhone, '+919876543210')
+  assert.equal(saved.alertKeySet, true)
+  assert.equal(saved.alertKey, undefined) // the key never goes back to the browser
+  saved = await owner('admin_save_settings', JSON.stringify({ ...saved, alertKey: '' })) // blank keeps the saved key
+  assert.equal(saved.alertKeySet, true)
+
+  await owner('admin_test_alert')
+  const maggi = await product('Maggi')
+  const { order } = await anon('create_order', 'Zoya', '9811111111', items([maggi.id, 2]))
+  assert.equal((await db.query('select count(*)::int n from net.calls')).rows[0].n, 1) // the test message; placing an order alone sends nothing
+  await anon('submit_payment', order.orderNumber, '9811111111', 'Zoya Khan')
+  const calls = (await db.query('select url, params from net.calls')).rows
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].url, 'https://api.callmebot.com/whatsapp.php')
+  assert.equal(calls[1].params.phone, '+919876543210')
+  assert.equal(calls[1].params.apikey, 'abc123')
+  assert.equal(calls[1].params.text, `*New paid order ${order.orderNumber} – ₹40*
+Name: Zoya (9811111111)
+Paid as: Zoya Khan
+Items: 2× Maggi`)
 })
