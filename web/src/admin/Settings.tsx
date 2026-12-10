@@ -1,13 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { rpc } from '../lib'
-import { Field, Notice, Spinner } from '../ui'
+import { Field, Icon, Notice, Spinner } from '../ui'
 import { PageTitle } from './AdminApp'
 import { ImageInput } from './Products'
 
 type StoreSettings = {
   storeName: string; logoUrl: string | null; hostelName: string; roomNumber: string; pickupInstructions: string
   contactNumber: string; upiId: string; upiName: string; isOpen: boolean; lowStockThreshold: number; minOrderValue: number
-  alertPhone: string; alertKeySet: boolean
+  alertPhone: string; alertKeySet: boolean; pushTopic: string
 }
 
 export default function Settings() {
@@ -36,11 +36,21 @@ export default function Settings() {
     setBusy(false)
   }
 
+  async function setPush(on: boolean) {
+    setError('')
+    try {
+      const next = await rpc<StoreSettings>('admin_set_push', { p_on: on })
+      setForm({ ...form!, pushTopic: next.pushTopic })
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+
   async function testAlert() {
     setTestNote('')
     try {
       await rpc('admin_test_alert')
-      setTestNote('Sent. It should arrive on WhatsApp within a minute.')
+      setTestNote('Sent. It should arrive within a minute.')
     } catch (err) {
       setTestNote((err as Error).message)
     }
@@ -87,6 +97,33 @@ export default function Settings() {
       </section>
 
       <section className="hairline space-y-4 border-t pt-8">
+        <h2 className="caption text-onyx">Phone notifications</h2>
+        <p className="text-sm text-espresso">A notification on your phone every time someone presses I've paid, even when this site is closed. Uses the free <b className="text-onyx">ntfy</b> app: no account needed.</p>
+        {!form.pushTopic ? (
+          <button type="button" className="btn btn-solid" onClick={() => setPush(true)}>Turn on phone notifications</button>
+        ) : (
+          <>
+            <ol className="list-decimal space-y-2 pl-5 text-sm">
+              <li>Install <b>ntfy</b> on your phone: <a className="underline" href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noreferrer">Android</a> · <a className="underline" href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank" rel="noreferrer">iPhone</a>. Allow notifications when it asks.</li>
+              <li>In ntfy, press <b>+</b> and type this topic name exactly (or copy it):
+                <div className="mt-2 flex items-center gap-2">
+                  <code className="hairline min-w-0 flex-1 truncate border bg-ivory px-3 py-2 select-all">{form.pushTopic}</code>
+                  <button type="button" className="btn btn-sm" onClick={() => navigator.clipboard?.writeText(form.pushTopic).then(() => setTestNote('Topic copied.'), () => {})}><Icon name="copy" size={16} /> Copy</button>
+                </div>
+              </li>
+              <li>Press <b>Send test notification</b> below.</li>
+            </ol>
+            <p className="text-sm text-espresso">On a computer, open <a className="underline" href={`https://ntfy.sh/${form.pushTopic}`} target="_blank" rel="noreferrer">this page</a> and allow notifications. Keep the topic name private: anyone who has it gets your order alerts.</p>
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" className="btn btn-solid btn-sm" onClick={testAlert}>Send test notification</button>
+              <button type="button" className="btn btn-sm" onClick={() => setPush(false)}>Turn off</button>
+              {testNote && <span className="text-sm text-espresso" aria-live="polite">{testNote}</span>}
+            </div>
+          </>
+        )}
+      </section>
+
+      <section className="hairline space-y-4 border-t pt-8">
         <h2 className="caption text-onyx">WhatsApp alerts</h2>
         <p className="text-sm text-espresso">
           Get a WhatsApp message every time someone presses I've paid. One-time setup: save <b className="text-onyx">+34 644 91 96 80</b> in your contacts,
@@ -103,7 +140,7 @@ export default function Settings() {
         {form.alertKeySet && form.alertPhone && (
           <div className="flex flex-wrap items-center gap-3">
             <button type="button" className="btn btn-sm" onClick={testAlert}>Send test message</button>
-            {testNote && <span className="text-sm text-espresso" aria-live="polite">{testNote}</span>}
+            {testNote && !form.pushTopic && <span className="text-sm text-espresso" aria-live="polite">{testNote}</span>}
           </div>
         )}
       </section>

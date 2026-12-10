@@ -105,6 +105,7 @@ create table public."StoreSettings" (
   "minOrderValue" int not null default 0,
   "alertPhone" text not null default '', -- WhatsApp number for "I've paid" alerts, with country code
   "alertKey" text not null default '',   -- CallMeBot API key; never sent to the browser
+  "pushTopic" text not null default '',  -- secret ntfy.sh topic for phone notifications ('' = off); the random name is what keeps it private
   "updatedAt" timestamptz not null default now()
 );
 insert into public."StoreSettings" default values;
@@ -681,7 +682,7 @@ begin
                 from (select category_name, sum(subtotal) revenue from items group by category_name) x)));
 end $$;
 
--- ---------- WhatsApp alerts (CallMeBot, sent by the database through pg_net) ----------
+-- ---------- Owner alerts: ntfy phone app + WhatsApp (CallMeBot), sent by the database through pg_net ----------
 do $$ begin
   if not exists (select from pg_namespace where nspname = 'net') then create extension pg_net; end if;
 end $$;
@@ -699,12 +700,32 @@ exception when others then
   return false;
 end $$;
 
+/** Push notification to the ntfy app on the owner's phone. Never raises. */
+create function public.send_push(p_title text, p_text text) returns boolean language plpgsql volatile security definer set search_path = public as $$
+declare s public."StoreSettings";
+begin
+  select * into s from public."StoreSettings" where id = 1;
+  if s."pushTopic" = '' then return false; end if;
+  perform net.http_post(url := 'https://ntfy.sh/', body := jsonb_build_object('topic', s."pushTopic", 'title', p_title, 'message', p_text,
+    'priority', 5, 'tags', jsonb_build_array('shopping_cart'), 'click', 'https://gurlivsingh.github.io/hostel-snacks/admin/orders'));
+  return true;
+exception when others then
+  return false;
+end $$;
+
+/** Every alert channel the owner turned on. True if at least one was used. */
+create function public.notify_owner(p_title text, p_text text) returns boolean language plpgsql volatile security definer set search_path = public as $$
+declare v_push boolean := public.send_push(p_title, p_text);
+begin
+  return public.send_whatsapp('*' || p_title || E'*\n' || p_text) or v_push;
+end $$;
+
 create function public.order_paid_alert() returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  perform public.send_whatsapp(format(E'*New paid order %s – ₹%s*\nName: %s (%s)\nPaid as: %s\nItems: %s',
-    new."orderNumber", new."totalAmount", new."customerName", new."customerPhone", new."upiRef",
-    (select string_agg(i.quantity || '× ' || i."productNameSnapshot", ', ' order by i."productNameSnapshot")
-       from public."OrderItem" i where i."orderId" = new.id)));
+  perform public.notify_owner(format('New paid order %s – ₹%s', new."orderNumber", new."totalAmount"),
+    format(E'Name: %s (%s)\nPaid as: %s\nItems: %s', new."customerName", new."customerPhone", new."upiRef",
+      (select string_agg(i.quantity || '× ' || i."productNameSnapshot", ', ' order by i."productNameSnapshot")
+         from public."OrderItem" i where i."orderId" = new.id)));
   return null;
 end $$;
 
@@ -714,9 +735,17 @@ create trigger order_paid_alert after update on public."Order" for each row
 create function public.admin_test_alert() returns void language plpgsql volatile security definer set search_path = public as $$
 begin
   perform public.require_admin();
-  if not public.send_whatsapp('Test from your Hostel Snacks admin: WhatsApp alerts are working.') then
-    raise exception 'Save your WhatsApp number and CallMeBot key first.';
+  if not public.notify_owner('Test from Hostel Snacks', 'Notifications are working. You will get one for every paid order.') then
+    raise exception 'Turn on phone notifications (or WhatsApp alerts) first.';
   end if;
+end $$;
+
+/** Turns phone notifications on with a fresh secret topic, or off. Returns the settings. */
+create function public.admin_set_push(p_on boolean) returns jsonb language plpgsql volatile security definer set search_path = public as $$
+begin
+  perform public.require_admin();
+  update public."StoreSettings" set "pushTopic" = case when p_on then 'hostel-snacks-' || replace(gen_random_uuid()::text, '-', '') else '' end where id = 1;
+  return public.admin_settings();
 end $$;
 
 -- ---------- Lock it down ----------
@@ -739,7 +768,7 @@ grant execute on function public.admin_me(), public.admin_dashboard(), public.ad
   public.admin_products(), public.admin_save_product(text, jsonb), public.admin_delete_product(text), public.admin_adjust_stock(jsonb, text),
   public.admin_stock_history(text, text, int, int), public.admin_orders(text, date, date, text, int), public.admin_order(text),
   public.admin_confirm_payment(text), public.admin_set_status(text, text), public.admin_cancel_order(text, text),
-  public.admin_analytics(date, date), public.admin_test_alert(), public.admin_record_sale(text, text, jsonb) to authenticated;
+  public.admin_analytics(date, date), public.admin_test_alert(), public.admin_record_sale(text, text, jsonb), public.admin_set_push(boolean) to authenticated;
 
 -- Live updates: the shop listens for product changes, the owner's admin page for order changes.
 -- Supabase only sends a change to someone allowed to read that row, so these read rules are also what limits live updates.

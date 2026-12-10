@@ -37,6 +37,8 @@ create schema net;
 create table net.calls (url text, params jsonb);
 create function net.http_get(url text, params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000)
   returns bigint language sql as $$ insert into net.calls values (url, params); select 1::bigint $$;
+create function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000)
+  returns bigint language sql as $$ insert into net.calls values (url, body); select 1::bigint $$;
 `
 
 /** Runs one query as a Supabase role: 'anon', or 'authenticated' with a user id. */
@@ -233,7 +235,7 @@ test('one phone can place as many unpaid orders as it likes', async () => {
 
 test('WhatsApp alert goes to the owner when a customer presses I have paid', async () => {
   const settings = await owner('admin_settings')
-  await rejects(owner('admin_test_alert'), /Save your WhatsApp number/)
+  await rejects(owner('admin_test_alert'), /Turn on phone notifications/)
   await rejects(anon('send_whatsapp', 'hi'), /permission denied/)
   await rejects(owner('admin_save_settings', JSON.stringify({ ...settings, alertPhone: '12345' })), /country code/)
   let saved = await owner('admin_save_settings', JSON.stringify({ ...settings, alertPhone: '98765 43210', alertKey: 'abc123' }))
@@ -257,4 +259,22 @@ test('WhatsApp alert goes to the owner when a customer presses I have paid', asy
 Name: Zoya (9811111111)
 Paid as: Zoya Khan
 Items: 2× Maggi`)
+})
+
+test('phone notifications through ntfy: a secret topic, sent when a customer presses I have paid', async () => {
+  await db.query('delete from net.calls')
+  await rejects(anon('admin_set_push', true), /permission denied/)
+  await rejects(anon('send_push', 'a', 'b'), /permission denied/)
+  const on = await owner('admin_set_push', true)
+  assert.match(on.pushTopic, /^hostel-snacks-[0-9a-f]{32}$/)
+  assert.notEqual((await owner('admin_set_push', true)).pushTopic, on.pushTopic) // a fresh secret each time
+  const topic = (await owner('admin_settings')).pushTopic
+  const { order } = await anon('create_order', 'Kabir', '9822222222', items([(await product('Maggi')).id, 1]))
+  await anon('submit_payment', order.orderNumber, '9822222222', 'Kabir S')
+  const push = (await db.query(`select params from net.calls where url = 'https://ntfy.sh/'`)).rows
+  assert.equal(push.length, 1)
+  assert.equal(push[0].params.topic, topic)
+  assert.equal(push[0].params.title, `New paid order ${order.orderNumber} – ₹20`)
+  assert.match(push[0].params.message, /Kabir/)
+  assert.equal((await owner('admin_set_push', false)).pushTopic, '')
 })
