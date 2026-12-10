@@ -283,7 +283,7 @@ export function TrackPage() {
         <h1 className="display text-6xl">Track your order</h1>
         <p className="text-espresso">Enter the order ID from your confirmation and the mobile number you ordered with.</p>
         <Field label="Order ID">
-          <input className="input uppercase" value={orderNumber} onChange={(e) => setOrderNumber(e.target.value)} placeholder="SN7K3P9Q" autoCapitalize="characters" required />
+          <input className="input" value={orderNumber} onChange={(e) => setOrderNumber(e.target.value)} placeholder="e.g. 007" inputMode="numeric" required />
         </Field>
         <Field label="Mobile number">
           <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" autoComplete="tel-national" required />

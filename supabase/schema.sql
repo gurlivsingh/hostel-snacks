@@ -61,6 +61,7 @@ create index on public."Order" ("orderStatus");
 create index on public."Order" ("paidAt");
 create index on public."Order" ("createdAt");
 create index on public."Order" ("customerPhone");
+create sequence public.order_number_seq; -- order numbers 001, 002, …
 
 create table public."OrderItem" (
   id text primary key default gen_random_uuid()::text,
@@ -135,11 +136,12 @@ begin
   return case when d ~ '^[6-9][0-9]{9}$' then d else '' end;
 end $$;
 
+/** "7", "007" or "#007" -> "007". */
 create function public.clean_order_number(p text) returns text language plpgsql immutable as $$
-declare v text := upper(trim(coalesce(p, '')));
+declare v text := ltrim(trim(coalesce(p, '')), '#');
 begin
-  if v !~ '^SN[A-Z0-9]{6}$' then raise exception 'Enter a valid order ID (like SN7K3P9Q)'; end if;
-  return v;
+  if v !~ '^[0-9]{1,9}$' then raise exception 'Enter a valid order number (like 007)'; end if;
+  return lpad(v::int::text, 3, '0');
 end $$;
 
 -- Read a text / whole number / true-false field from a JSON object sent by the admin page, with a clear error.
@@ -255,7 +257,7 @@ begin
   loop
     begin
       insert into public."Order" ("orderNumber", "customerName", "customerPhone", "totalAmount")
-      values ('SN' || (select string_agg(substr('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 1 + floor(random() * 32)::int, 1), '') from generate_series(1, 6)),
+      values (lpad(nextval('public.order_number_seq')::text, 3, '0'),
               v_name, v_phone, v_total)
       returning * into o;
       exit;
@@ -696,6 +698,7 @@ alter table public."InventoryTransaction" enable row level security;
 alter table public."StoreSettings" enable row level security;
 
 revoke all on all tables in schema public from anon, authenticated;
+revoke all on all sequences in schema public from anon, authenticated;
 revoke execute on all functions in schema public from public, anon, authenticated;
 
 grant execute on function public.is_admin(), public.get_store(), public.create_order(text, text, jsonb),
