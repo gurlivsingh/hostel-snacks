@@ -262,11 +262,12 @@ test('owner removes a completed order recorded by mistake: out of sales, items b
   const history = await owner('admin_stock_history', kurkure.id, null, 5, 0)
   assert.deepEqual([history.rows[0].quantity, history.rows[0].note], [3, `Removed order ${sale.orderNumber}`])
 
-  // A website order never took stock out, so removing it leaves stock alone.
+  // Website orders (and offline sales from before they took stock out) also put their items back.
   const done = (await owner('admin_orders', 'completed', null, null, null, 1)).orders.find((o) => o.source === 'ONLINE')
+  const units = done.items.reduce((n, i) => n + i.quantity, 0)
   const stockBefore = Number((await db.query('select sum(stock) n from "Product"')).rows[0].n)
-  assert.deepEqual(await owner('admin_remove_order', done.id, 'Test order'), { itemsBack: 0 })
-  assert.equal(Number((await db.query('select sum(stock) n from "Product"')).rows[0].n), stockBefore)
+  assert.deepEqual(await owner('admin_remove_order', done.id, 'Test order'), { itemsBack: units })
+  assert.equal(Number((await db.query('select sum(stock) n from "Product"')).rows[0].n), stockBefore + units)
   await rejects(owner('admin_remove_order', (await owner('admin_orders', 'unpaid', null, null, null, 1)).orders[0].id, ''), /Only completed orders/)
 })
 

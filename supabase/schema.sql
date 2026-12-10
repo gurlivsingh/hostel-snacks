@@ -644,8 +644,7 @@ end $$;
 
 /**
  * Removes a completed order that was recorded by mistake: it becomes CANCELLED (so it leaves sales, but the record stays)
- * and whatever this system took out of stock for it goes back. Only offline sales take stock out; website orders never did.
- * Returns how many items went back into stock.
+ * and all its items go back into stock (owner's choice, website orders included). Returns how many items went back.
  */
 create function public.admin_remove_order(p_id text, p_reason text) returns jsonb
 language plpgsql volatile security definer set search_path = public as $$
@@ -659,11 +658,9 @@ begin
   if length(v_reason) > 200 then raise exception 'Reason is too long (max 200 characters)'; end if;
   select * into o from public."Order" where id = p_id for update;
   if not found or o."orderStatus" <> 'COMPLETED' then raise exception 'Only completed orders can be removed. Refresh and try again.'; end if;
-  -- shortcut: the sale's stock rows are found by their note ('Offline sale 057'); add an orderId column if notes ever get edited.
-  select jsonb_agg(jsonb_build_object('productId', "productId", 'type', 'ADJUSTMENT', 'delta', -taken)), coalesce(-sum(taken), 0)
+  select jsonb_agg(jsonb_build_object('productId', "productId", 'type', 'ADJUSTMENT', 'delta', qty)), coalesce(sum(qty), 0)
     into v_back, v_items
-  from (select "productId", sum(quantity) taken from public."InventoryTransaction"
-        where note = 'Offline sale ' || o."orderNumber" group by "productId" having sum(quantity) < 0) t;
+  from (select "productId", sum(quantity)::int qty from public."OrderItem" where "orderId" = o.id group by "productId") t;
   if v_back is not null then perform public.apply_stock_changes(v_back, 'Removed order ' || o."orderNumber"); end if;
   update public."Order" set "orderStatus" = 'CANCELLED', "cancelledAt" = now(), "cancelReason" = v_reason where id = p_id;
   return jsonb_build_object('itemsBack', v_items);

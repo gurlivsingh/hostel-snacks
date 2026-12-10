@@ -220,9 +220,7 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
       const { itemsBack } = (await act(order!, 'admin_remove_order', { p_reason: reason })) as { itemsBack: number }
       await reload()
       setRemoving(false)
-      setDone(itemsBack
-        ? `Removed from sales. ${itemsBack} ${itemsBack === 1 ? 'item is' : 'items are'} back in stock.`
-        : 'Removed from sales. Stock was not changed, because this order never took anything out of stock.')
+      setDone(`Removed from sales. ${itemsBack} ${itemsBack === 1 ? 'item is' : 'items are'} back in stock.`)
     } catch (e) {
       setError((e as Error).message)
     }
@@ -298,10 +296,8 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
               {removing && (
                 <div className="animate-fade space-y-3 border border-danger p-4">
                   <p className="text-sm">
-                    This takes <b>{inr(order.totalAmount)}</b> out of your sales and moves the order to the Cancelled tab.{' '}
-                    {order.source === 'OFFLINE'
-                      ? 'The items it took out of stock go back in.'
-                      : <>Website orders never took items out of stock, so stock stays the same. If the customer paid, give the money back yourself.</>}
+                    This takes <b>{inr(order.totalAmount)}</b> out of your sales, puts its items back in stock and moves the order to the Cancelled tab.
+                    {order.source === 'ONLINE' && ' If the customer paid, give the money back yourself.'}
                   </p>
                   <input className="input" placeholder={order.source === 'OFFLINE' ? 'Reason (optional)' : 'Reason (optional, the customer sees it)'} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} />
                   <div className="flex gap-2">
