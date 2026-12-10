@@ -3,7 +3,7 @@
 --
 -- Security model
 --  * Browsers never read or write tables directly. Every action is one of the functions below, which check every input.
---  * Customers (anon) can: read the menu, place an order, send a UPI reference, and look up an order with its ID + phone.
+--  * Customers (anon) can: read the menu, place an order, send the name on their UPI account, and look up an order with its ID + phone.
 --  * The owner signs in with Supabase Auth. Only accounts listed in public.admins can run admin_* functions.
 --  * Prices and totals always come from the database, never from the browser. Orders never change stock.
 
@@ -46,7 +46,7 @@ create table public."Order" (
   "customerPhone" text not null,
   "totalAmount" int not null,
   "orderStatus" public."OrderStatus" not null default 'PENDING_PAYMENT',
-  "upiRef" text unique check ("upiRef" ~ '^[0-9]{12}$'),
+  "upiRef" text check (length("upiRef") <= 60), -- the name on the customer's UPI account, so the owner can spot the payment
   "paymentSubmittedAt" timestamptz,
   "paidAt" timestamptz,
   "preparingAt" timestamptz,
@@ -165,7 +165,7 @@ begin
   return (p ->> k)::boolean;
 end $$;
 
-/** What a customer may see about their own order. Pickup room only after the owner confirms payment. */
+/** What a customer may see about their own order. Pickup room once they say they've paid (they show the screenshot there). */
 create function public.public_order(o public."Order") returns jsonb language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
     'orderNumber', o."orderNumber", 'customerName', o."customerName", 'totalAmount', o."totalAmount",
@@ -177,7 +177,7 @@ create function public.public_order(o public."Order") returns jsonb language sql
               from public."OrderItem" i where i."orderId" = o.id),
     'payTo', case when o."orderStatus" = 'PENDING_PAYMENT'
       then jsonb_build_object('upiId', s."upiId", 'upiName', coalesce(nullif(s."upiName", ''), s."storeName")) end,
-    'pickup', case when o."paidAt" is not null and o."orderStatus" <> 'CANCELLED'
+    'pickup', case when o."upiRef" is not null and o."orderStatus" <> 'CANCELLED'
       then jsonb_build_object('storeName', s."storeName", 'hostelName', s."hostelName", 'roomNumber', s."roomNumber",
         'instructions', s."pickupInstructions", 'contactNumber', s."contactNumber") end)
   from public."StoreSettings" s where s.id = 1
@@ -273,23 +273,20 @@ begin
   return jsonb_build_object('order', public.public_order(o), 'phone', v_phone);
 end $$;
 
-/** "I've paid": the customer sends the 12-digit UPI reference so the owner can match it in their UPI app. */
+/** "I've paid": the customer sends the name on their UPI account so the owner can spot the payment in their UPI app. */
 create function public.submit_payment(p_order_number text, p_phone text, p_upi_ref text) returns jsonb
 language plpgsql volatile security definer set search_path = public as $$
 declare
   o public."Order";
-  v_ref text := regexp_replace(coalesce(p_upi_ref, ''), '\s', '', 'g');
+  v_name text := trim(regexp_replace(coalesce(p_upi_ref, ''), '\s+', ' ', 'g'));
 begin
-  if v_ref !~ '^[0-9]{12}$' then raise exception 'Enter the 12-digit UPI reference number from your payment app'; end if;
+  if length(v_name) < 2 then raise exception 'Enter the name shown on your UPI account'; end if;
+  if length(v_name) > 60 then raise exception 'Name is too long (max 60 characters)'; end if;
   select * into o from public."Order" where "orderNumber" = public.clean_order_number(p_order_number) and "customerPhone" = public.normalize_phone(p_phone);
   if not found then raise exception 'No order found with that order ID and mobile number.'; end if;
-  begin
-    update public."Order" set "upiRef" = v_ref, "paymentSubmittedAt" = now()
-    where id = o.id and "orderStatus" = 'PENDING_PAYMENT' returning * into o;
-    if not found then raise exception 'This order is no longer waiting for payment.'; end if;
-  exception when unique_violation then
-    raise exception 'That UPI reference number was already used for another order. Check the number in your payment app.';
-  end;
+  update public."Order" set "upiRef" = v_name, "paymentSubmittedAt" = now()
+  where id = o.id and "orderStatus" = 'PENDING_PAYMENT' returning * into o;
+  if not found then raise exception 'This order is no longer waiting for payment.'; end if;
   return public.public_order(o);
 end $$;
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import qrcode from 'qrcode-generator'
-import { dateTime, inr, recentOrders, rememberOrder, spacedRef, rpc, upiLink, type PublicOrder } from '../lib'
+import { dateTime, inr, recentOrders, rememberOrder, rpc, upiLink, type PublicOrder } from '../lib'
 import { Field, Icon, Notice, Spinner } from '../ui'
 import { cleanPhone } from './Checkout'
 
@@ -128,9 +128,9 @@ export default function OrderPage() {
           <span className="tabular-nums">{inr(order.totalAmount)}</span>
         </div>
         <p className="mt-2 text-sm text-espresso">
-          Payment: <b className="text-onyx">{order.paidAt ? 'Received' : order.upiRef ? 'Being checked' : 'Not paid yet'}</b>
+          Payment: <b className="text-onyx">{order.paidAt ? 'Received' : order.upiRef ? 'Sent, bring your screenshot' : 'Not paid yet'}</b>
           {order.paidAt && <> · {dateTime(order.paidAt)}</>}
-          {order.upiRef && <> · UPI ref {spacedRef(order.upiRef)}</>} · Placed by {order.customerName}
+          {order.upiRef && <> · paid as {order.upiRef}</>} · Placed by {order.customerName}
         </p>
       </section>
 
@@ -146,7 +146,7 @@ function Headline({ order, firstName }: { order: PublicOrder; firstName: string 
   const big = (text: string) => <h1 className="display mt-3 text-[clamp(3rem,11vw,5.5rem)]">{text}</h1>
   switch (order.orderStatus) {
     case 'PENDING_PAYMENT':
-      return big(order.upiRef ? 'Checking your payment' : `Pay ${inr(order.totalAmount)}`)
+      return big(order.upiRef ? 'Come pick it up' : `Pay ${inr(order.totalAmount)}`)
     case 'CANCELLED':
       return (
         <>
@@ -181,22 +181,19 @@ function QrCode({ text, label }: { text: string; label: string }) {
 }
 
 function PayPanel({ order, phone, onUpdate }: { order: PublicOrder; phone: string; onUpdate: (o: PublicOrder) => void }) {
-  const [ref, setRef] = useState('')
+  const [name, setName] = useState('')
   const [editing, setEditing] = useState(!order.upiRef)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const link = upiLink(order.payTo!, order.totalAmount, order.orderNumber)
 
   async function submit(e: FormEvent) {
     e.preventDefault()
-    const digits = ref.replace(/\s/g, '')
-    if (!/^\d{12}$/.test(digits)) return setError('The UPI reference number has exactly 12 digits. Check it in your payment app.')
     setBusy(true)
     setError('')
     try {
-      onUpdate(await rpc<PublicOrder>('submit_payment', { p_order_number: order.orderNumber, p_phone: phone, p_upi_ref: digits }))
+      onUpdate(await rpc<PublicOrder>('submit_payment', { p_order_number: order.orderNumber, p_phone: phone, p_upi_ref: name }))
       setEditing(false)
-      setRef('')
+      setName('')
     } catch (err) {
       setError((err as Error).message)
     } finally {
@@ -208,63 +205,29 @@ function PayPanel({ order, phone, onUpdate }: { order: PublicOrder; phone: strin
     return (
       <section className="mt-6 animate-rise space-y-4">
         <Notice tone="warn">
-          We got your UPI reference <b className="tracking-wider">{spacedRef(order.upiRef)}</b>. The owner is checking it in their UPI app. This page updates on its own as soon as it's confirmed.
+          Thanks! Come to the room below with your <b>payment screenshot</b> ready. You paid as <b>{order.upiRef}</b>.
         </Notice>
-        <button type="button" className="link text-sm" onClick={() => setEditing(true)}>Typed the wrong number? Change it</button>
+        <button type="button" className="link text-sm" onClick={() => setEditing(true)}>Typed the wrong name? Change it</button>
       </section>
     )
 
   return (
     <section className="mt-8 animate-rise bg-ivory p-6 sm:p-8">
-      <p className="caption text-onyx">Step 1 · Pay {inr(order.totalAmount)} by UPI</p>
-      <div className="mt-5 grid items-start gap-6 sm:grid-cols-[minmax(0,240px)_1fr]">
-        <div className="mx-auto w-full max-w-60">
-          <QrCode text={link} label={`UPI QR code to pay ${inr(order.totalAmount)}`} />
-          <p className="mt-2 text-center text-xs text-espresso">Scan with any UPI app</p>
-        </div>
-        <div className="space-y-4">
-          <a href={link} className="btn btn-solid h-14 w-full text-base">Pay {inr(order.totalAmount)} in UPI app <Icon name="right" size={18} /></a>
-          <p className="text-sm text-espresso">On a phone, tap the button. On a laptop, scan the QR with your phone. If the app doesn't open, pay this UPI ID by hand:</p>
-          <dl className="hairline divide-y divide-stone border-y text-sm">
-            <CopyRow label="UPI ID" value={order.payTo!.upiId} />
-            <CopyRow label="Amount" value={String(order.totalAmount)} shown={inr(order.totalAmount)} />
-            <CopyRow label="Note" value={`Order ${order.orderNumber}`} />
-          </dl>
-        </div>
+      <p className="caption text-onyx">Step 1 · Scan and pay {inr(order.totalAmount)}</p>
+      <div className="mx-auto mt-5 w-full max-w-60">
+        <QrCode text={upiLink(order.payTo!, order.totalAmount, order.orderNumber)} label={`UPI QR code to pay ${inr(order.totalAmount)}`} />
+        <p className="mt-2 text-center text-sm text-espresso">Scan with any UPI app and pay <b className="text-onyx">{inr(order.totalAmount)}</b>. Take a screenshot after paying.</p>
       </div>
 
       <form onSubmit={submit} className="hairline mt-8 space-y-4 border-t pt-6" noValidate>
-        <p className="caption text-onyx">Step 2 · Send us the payment reference</p>
-        <p className="text-sm text-espresso">
-          After paying, open the payment in your UPI app and copy the <b className="text-onyx">12-digit UPI reference number</b>. Apps call it "UPI Ref No.", "UTR" or "UPI transaction ID".
-        </p>
-        <Field label="UPI reference number">
-          <input className="input tracking-wider tabular-nums" value={ref} onChange={(e) => setRef(e.target.value)} inputMode="numeric" autoComplete="off" maxLength={20} placeholder="1234 5678 9012" required />
+        <p className="caption text-onyx">Step 2 · Tell us who paid</p>
+        <Field label="Name on your UPI account">
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" maxLength={60} placeholder="As shown in your UPI app" required />
         </Field>
         {error && <Notice tone="error">{error}</Notice>}
-        <button className="btn btn-solid w-full" disabled={busy}>{busy ? 'Sending…' : "I've paid, send reference"}</button>
+        <button className="btn btn-solid w-full" disabled={busy}>{busy ? 'Sending…' : "I've paid"}</button>
       </form>
     </section>
-  )
-}
-
-function CopyRow({ label, value, shown = value }: { label: string; value: string; shown?: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <div className="flex items-center justify-between gap-3 py-2">
-      <dt className="text-espresso">{label}</dt>
-      <dd className="flex min-w-0 items-center gap-2">
-        <span className="truncate font-bold">{shown}</span>
-        <button
-          type="button"
-          aria-label={`Copy ${label}`}
-          className="flex h-9 w-9 shrink-0 items-center justify-center text-onyx hover:text-saffron"
-          onClick={() => navigator.clipboard?.writeText(value).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) }, () => {})}
-        >
-          <Icon name={copied ? 'check' : 'copy'} size={16} />
-        </button>
-      </dd>
-    </div>
   )
 }
 

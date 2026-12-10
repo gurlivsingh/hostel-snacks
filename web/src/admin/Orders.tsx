@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { dateTime, rpc, inr, spacedRef, type OrderStatus } from '../lib'
+import { dateTime, rpc, inr, type OrderStatus } from '../lib'
 import { Icon, Notice, Spinner } from '../ui'
 import { PageTitle, StatusBadge, useLiveVersion, type AdminOrder } from './AdminApp'
 
 type OrdersResponse = { orders: AdminOrder[]; total: number; pageSize: number; counts: Record<string, number> }
 
-// Keys match the server's filters. "Not paid yet" = order placed but no UPI reference sent; hidden from "All".
+// Keys match the server's filters. "Not paid yet" = order placed but the customer hasn't said they paid; hidden from "All".
 const TABS = [
   { key: 'all', label: 'All' },
   { key: 'confirm', label: 'Check payment' },
@@ -84,7 +84,7 @@ export default function Orders() {
         <label className="relative">
           <span className="sr-only">Search orders</span>
           <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-espresso" />
-          <input className="input pl-10" type="search" placeholder="Order ID, name, phone or UPI ref" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input className="input pl-10" type="search" placeholder="Order ID, name or phone" value={search} onChange={(e) => setSearch(e.target.value)} />
         </label>
         <label className="flex items-center gap-2 text-sm"><span className="caption">From</span><input type="date" className="input" value={params.get('from') ?? ''} onChange={(e) => set({ from: e.target.value || null, page: null })} /></label>
         <label className="flex items-center gap-2 text-sm"><span className="caption">To</span><input type="date" className="input" value={params.get('to') ?? ''} onChange={(e) => set({ to: e.target.value || null, page: null })} /></label>
@@ -106,7 +106,7 @@ export default function Orders() {
                     </div>
                     <p className="mt-2">{o.customerName} · <span className="text-espresso">{o.customerPhone}</span></p>
                     <p className="mt-1 text-sm text-espresso">{o.items.map((it) => `${it.quantity}× ${it.productNameSnapshot}`).join(', ')}</p>
-                    {o.upiRef && <p className="mt-1 text-sm">UPI ref <b className="tracking-wider tabular-nums">{spacedRef(o.upiRef)}</b></p>}
+                    {o.upiRef && <p className="mt-1 text-sm">Paid as <b>{o.upiRef}</b></p>}
                   </button>
                   <div className="flex items-center gap-3">
                     <span className="text-lg font-bold tabular-nums">{inr(o.totalAmount)}</span>
@@ -201,7 +201,7 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
               {times.filter(([, t]) => t).map(([label, t]) => (
                 <div key={label} className="contents"><dt className="text-espresso">{label}</dt><dd>{dateTime(t!)}</dd></div>
               ))}
-              <dt className="text-espresso">UPI reference</dt><dd className="font-bold tracking-wider tabular-nums">{order.upiRef ? spacedRef(order.upiRef) : 'Not sent yet'}</dd>
+              <dt className="text-espresso">Name on UPI</dt><dd className="font-bold">{order.upiRef ?? 'Not sent yet'}</dd>
             </dl>
             {order.cancelReason && <Notice className="mt-4">Cancel reason: {order.cancelReason}</Notice>}
             {error && <Notice tone="error" className="mt-4">{error}</Notice>}
@@ -210,10 +210,10 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
               {needsCheck(order) && (
                 <div className="space-y-3 border-l-2 border-saffron bg-saffron/10 p-4">
                   <p className="text-sm">
-                    Open your UPI app and look for <b>{inr(order.totalAmount)}</b> with reference <b className="tracking-wider">{spacedRef(order.upiRef!)}</b>. Only confirm once you see the money.
+                    Open your UPI app and look for <b>{inr(order.totalAmount)}</b> from <b>{order.upiRef}</b>, or check their screenshot. Only confirm once you see the money.
                   </p>
                   <button type="button" disabled={busy} className="btn btn-solid w-full" onClick={() => run('admin_confirm_payment', {})}><Icon name="check" size={18} /> Payment received</button>
-                  <button type="button" disabled={busy} className="btn w-full" onClick={() => { setReason('Payment not received. If you did pay, contact the store with your UPI reference.'); setCancelling(true) }}>Not received</button>
+                  <button type="button" disabled={busy} className="btn w-full" onClick={() => { setReason('Payment not received. If you did pay, show your payment screenshot at the store.'); setCancelling(true) }}>Not received</button>
                 </div>
               )}
               {next && <button type="button" disabled={busy} className="btn btn-solid w-full" onClick={() => run('admin_set_status', { p_status: next.status })}>{next.label}</button>}

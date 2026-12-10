@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, NavLink, Route, Routes, useNavigate } from 'react-router'
-import { inr, load, rpc, save, spacedRef, supabase, type OrderStatus } from '../lib'
+import { inr, load, rpc, save, supabase, type OrderStatus } from '../lib'
 import { Field, Icon, Notice, Spinner, type IconName } from '../ui'
 import Analytics from './Analytics'
 import Dashboard from './Dashboard'
@@ -123,7 +123,7 @@ function Shell({ user, onLogout }: { user: string; onLogout: () => void }) {
       .channel(`admin-${crypto.randomUUID()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'Order' }, async (payload) => {
         bump()
-        // Alert once per UPI reference: the customer says they paid, so the owner should check.
+        // Alert once per UPI name sent: the customer says they paid, so the owner should check.
         const row = payload.new as Partial<AdminOrder>
         if (row.orderStatus !== 'PENDING_PAYMENT' || !row.upiRef || !row.id || toasted.has(row.id + row.upiRef)) return
         toasted.add(row.id + row.upiRef)
@@ -208,7 +208,7 @@ function Shell({ user, onLogout }: { user: string; onLogout: () => void }) {
               <button type="button" onClick={() => dismiss(id)} aria-label="Dismiss" className="-m-1 p-1"><Icon name="x" size={16} /></button>
             </div>
             <p className="mt-2 text-lg font-bold tracking-wider">{order.orderNumber} · {inr(order.totalAmount)}</p>
-            <p className="text-sm text-parchment/80">{order.customerName}{order.upiRef && <> · UPI ref <b className="tracking-wider">{spacedRef(order.upiRef)}</b></>}</p>
+            <p className="text-sm text-parchment/80">{order.customerName}{order.upiRef && <> · paid as <b>{order.upiRef}</b></>}</p>
             <p className="mt-1 text-sm text-parchment/80">{order.items.map((i) => `${i.quantity}× ${i.productNameSnapshot}`).join(', ')}</p>
             <button type="button" onClick={() => { dismiss(id); navigate(`/admin/orders?open=${order.id}`) }} className="btn btn-light btn-sm mt-3">Open order</button>
           </div>

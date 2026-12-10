@@ -18,12 +18,12 @@ There is no server of our own. The website calls the database functions directly
 ### Payments: UPI, checked by you
 
 1. The customer places an order with their name and mobile number.
-2. Their order page shows a **UPI QR code with the exact amount and order ID filled in**, plus a "Pay in UPI app" button for phones and your UPI ID to copy.
-3. After paying, they type the **12-digit UPI reference number** (UTR) from their payment app and press "I've paid".
-4. The admin page gets a live alert (with an optional sound). Open the order, find that amount and reference in your UPI app, and press **Payment received**. If it's not there, press **Not received**.
-5. Only then does the customer see the pickup room, and you move the order through Preparing → Ready → Completed. Their page updates within a few seconds.
+2. Their order page shows a **UPI QR code with the exact amount and order ID filled in**.
+3. After paying, they type the **name on their UPI account** and press "I've paid". The page then shows the pickup room and asks them to bring their payment screenshot.
+4. The admin page gets a live alert (with an optional sound). Find that amount and name in your UPI app (or look at their screenshot) and press **Payment received**. If it's not there, press **Not received**.
+5. Move the order through Preparing → Ready → Completed. Their page updates within a few seconds.
 
-A reference number can only be used for one order, so the same payment can't be claimed twice. The site can't see your bank account, though, so **always check your UPI app before confirming**. Refunds are manual: if you cancel an order that was paid, send the money back by UPI yourself.
+The site can't see your bank account, so **always check your UPI app or their screenshot before handing over snacks**. Refunds are manual: if you cancel an order that was paid, send the money back by UPI yourself.
 
 ### Stock is yours to change
 
@@ -103,7 +103,7 @@ npm run db
 - a signed-in account that isn't the owner gets nothing, and can't upload photos
 - the store stays closed without a room number and UPI ID
 - checkout: name, phone, cart shape and quantity checks; prices and totals from the database; stock limits
-- the UPI flow: 12-digit check, one reference per order, owner confirms once, pickup room only after confirmation
+- the UPI flow: customer sends their UPI name and then sees the pickup room, owner confirms once
 - orders never change stock; order status only moves forward
 - stock edits: never negative, stale edits refused, history recorded (including text like ₹ and −)
 - products and categories: create, edit, protected delete, hidden products really hidden
@@ -113,8 +113,8 @@ Type-check the website with `npx -w web tsc --noEmit`.
 
 **Manual end-to-end check:**
 
-1. In Settings, add your UPI ID. Order something cheap from your phone and pay it with the "Pay in UPI app" button (or from a laptop, scan the QR). Type the UPI reference and press "I've paid".
-2. The admin shows "1 payment to check". Find the payment in your UPI app and press **Payment received**. The customer's page shows the pickup room.
+1. In Settings, add your UPI ID. Order something cheap from your phone and scan the QR and pay. Type the name on your UPI account and press "I've paid"; the page shows the pickup room.
+2. The admin shows "1 payment to check". Find the payment in your UPI app and press **Payment received**.
 3. Move the order to Preparing → Ready → Completed; the customer's page follows within a few seconds.
 4. Stock didn't change; use − / + on the Stock page.
 

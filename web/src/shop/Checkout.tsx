@@ -64,7 +64,7 @@ export default function Checkout() {
 
         <div className="hairline border-t pt-6">
           <p className="caption text-onyx">Payment</p>
-          <p className="mt-2 text-sm text-espresso">UPI only: Google Pay, PhonePe, Paytm or any UPI app. After placing the order you'll get a QR code with the exact amount, then send us the payment's reference number.</p>
+          <p className="mt-2 text-sm text-espresso">UPI only: Google Pay, PhonePe, Paytm or any UPI app. After placing the order you'll get a QR code with the exact amount. Pay, tell us the name on your UPI account, and bring the payment screenshot when you pick up.</p>
         </div>
 
         {error && <Notice tone="error">{error}</Notice>}

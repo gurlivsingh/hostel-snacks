@@ -122,21 +122,22 @@ test('checkout checks every input and takes prices from the database', async () 
   assert.equal(order.totalAmount, 3 * 20 + 20)
   assert.deepEqual(order.items.map((i) => [i.name, i.quantity]), [['Maggi', 3], ['Oreo', 1]])
   assert.deepEqual(order.payTo, { upiId: 'owner@okaxis', upiName: 'Owner' })
-  assert.equal(order.pickup, null) // room number only after payment is confirmed
+  assert.equal(order.pickup, null) // room number only once they say they've paid
   assert.equal((await product('Maggi')).stock, 7) // orders never change stock
 })
 
-test('UPI payment: customer sends reference, owner confirms, customer sees pickup room', async () => {
+test('UPI payment: customer sends their UPI name and sees the pickup room, owner confirms', async () => {
   const maggi = await product('Maggi')
   const { order } = await anon('create_order', 'Ravi', '9123456780', items([maggi.id, 1]))
   await rejects(anon('track_order', order.orderNumber, '9000000000'), /No order found/)
-  await rejects(anon('submit_payment', order.orderNumber, '9123456780', '1234'), /12-digit/)
-  const sent = await anon('submit_payment', order.orderNumber.toLowerCase(), '9123456780', '4321 0987 6543')
-  assert.equal(sent.upiRef, '432109876543')
+  await rejects(anon('submit_payment', order.orderNumber, '9123456780', ' '), /name shown on your UPI/)
+  const sent = await anon('submit_payment', order.orderNumber.toLowerCase(), '9123456780', '  Ravi   Kumar ')
+  assert.equal(sent.upiRef, 'Ravi Kumar')
   assert.ok(sent.paymentSubmittedAt)
+  assert.equal(sent.pickup.roomNumber, '214')
 
   const other = (await anon('create_order', 'Meera', '9988776655', items([maggi.id, 1]))).order
-  await rejects(anon('submit_payment', other.orderNumber, '9988776655', '432109876543'), /already used/)
+  assert.equal(other.pickup, null)
 
   const dash = await owner('admin_dashboard')
   assert.equal(dash.toConfirm, 1)
@@ -153,7 +154,7 @@ test('UPI payment: customer sends reference, owner confirms, customer sees picku
   assert.equal(tracked.orderStatus, 'PLACED')
   assert.equal(tracked.pickup.roomNumber, '214')
   assert.equal(tracked.payTo, null)
-  await rejects(anon('submit_payment', order.orderNumber, '9123456780', '111122223333'), /no longer waiting/)
+  await rejects(anon('submit_payment', order.orderNumber, '9123456780', 'Ravi K'), /no longer waiting/)
 
   await owner('admin_set_status', id, 'READY')
   await rejects(owner('admin_set_status', id, 'PREPARING'), /cannot move/)

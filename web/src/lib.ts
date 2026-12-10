@@ -76,4 +76,3 @@ export const upiLink = (payTo: { upiId: string; upiName: string }, amount: numbe
   `upi://pay?pa=${payTo.upiId}&pn=${encodeURIComponent(payTo.upiName)}&am=${amount}&cu=INR&tn=${encodeURIComponent(`Order ${orderNumber}`)}`
 
 /** "123456789012" -> "1234 5678 9012" */
-export const spacedRef = (ref: string) => ref.replace(/(\d{4})(?=\d)/g, '$1 ')
