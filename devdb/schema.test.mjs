@@ -154,6 +154,8 @@ test('UPI payment: I have paid + UPI name places the order and shows the pickup 
   const id = list.orders[0].id
   assert.equal(list.orders[0].upiRef, 'Ravi Kumar')
   assert.equal((await owner('admin_dashboard')).toPack, 1)
+  assert.equal((await owner('admin_dashboard')).toConfirm, 1) // waiting to be accepted
+  assert.equal((await owner('admin_analytics', null, null)).today.revenue, 0) // paid but not accepted: not a sale yet
 
   await owner('admin_set_status', id, 'READY')
   await rejects(owner('admin_set_status', id, 'PREPARING'), /cannot move/)
@@ -167,6 +169,22 @@ test('UPI payment: I have paid + UPI name places the order and shows the pickup 
   assert.equal(stats.bestSellers[0].name, 'Maggi')
   assert.equal(stats.daily.length, 30)
   assert.equal((await owner('admin_dashboard')).revenueToday, 20)
+})
+
+test('owner records an offline sale: counted in sales at once, stock untouched', async () => {
+  const before = (await owner('admin_analytics', null, null)).today.revenue
+  const lays = await product('Munch')
+  await rejects(owner('admin_record_sale', '', '', '[]'), /at least one item/)
+  await rejects(owner('admin_record_sale', '', '12345', JSON.stringify([{ productId: lays.id, quantity: 1 }])), /10-digit/)
+  await rejects(anon('admin_record_sale', '', '', JSON.stringify([{ productId: lays.id, quantity: 1 }])), /permission denied|not allowed/i)
+  const sale = await owner('admin_record_sale', '', '+91 98765 11111', JSON.stringify([{ productId: lays.id, quantity: 2 }]))
+  assert.equal(sale.customerName, 'Walk-in')
+  assert.equal(sale.customerPhone, '9876511111')
+  assert.equal(sale.source, 'OFFLINE')
+  assert.equal(sale.orderStatus, 'COMPLETED')
+  assert.equal(sale.totalAmount, lays.price * 2)
+  assert.equal((await owner('admin_analytics', null, null)).today.revenue, before + lays.price * 2)
+  assert.equal((await product('Munch')).stock, lays.stock)
 })
 
 test('stock is changed only by the owner, with history and stale-edit protection', async () => {

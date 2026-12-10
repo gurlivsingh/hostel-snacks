@@ -94,9 +94,9 @@ export default function Dashboard() {
       {error && <Notice tone="error" className="mt-4">{error}</Notice>}
 
       {data.toConfirm > 0 && (
-        <Link to="/admin/orders?status=confirm" className="mt-4 flex animate-rise items-center justify-between gap-3 bg-saffron p-5 text-onyx transition-opacity hover:opacity-90">
+        <Link to="/admin/orders?status=new" className="mt-4 flex animate-rise items-center justify-between gap-3 bg-saffron p-5 text-onyx transition-opacity hover:opacity-90">
           <span className="flex items-center gap-3 text-lg font-bold">
-            <Icon name="bell" /> {data.toConfirm} {data.toConfirm === 1 ? 'payment' : 'payments'} to check
+            <Icon name="bell" /> {data.toConfirm} {data.toConfirm === 1 ? 'order' : 'orders'} to accept
           </span>
           <Icon name="right" />
         </Link>
@@ -114,7 +114,7 @@ export default function Dashboard() {
       )}
 
       <section className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat label="Paid orders today" value={data.ordersToday} to="/admin/orders" />
+        <Stat label="Accepted orders today" value={data.ordersToday} to="/admin/orders" />
         <Stat label="Sales today" value={inr(data.revenueToday)} to="/admin/analytics" />
         <Stat label="To pack" value={data.toPack} to="/admin/orders?status=new" tone={data.toPack ? 'warn' : undefined} />
         <Stat label="Waiting for pickup" value={data.ready} to="/admin/orders?status=ready" />

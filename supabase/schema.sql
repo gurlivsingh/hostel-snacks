@@ -54,11 +54,13 @@ create table public."Order" (
   "completedAt" timestamptz,
   "cancelledAt" timestamptz,
   "cancelReason" text,
+  "acceptedAt" timestamptz, -- owner accepted it: only then does it count in sales
+  source text not null default 'ONLINE' check (source in ('ONLINE', 'OFFLINE')), -- OFFLINE = sale the owner typed in by hand
   "createdAt" timestamptz not null default now(),
   "updatedAt" timestamptz not null default now()
 );
 create index on public."Order" ("orderStatus");
-create index on public."Order" ("paidAt");
+create index on public."Order" ("acceptedAt");
 create index on public."Order" ("createdAt");
 create index on public."Order" ("customerPhone");
 create sequence public.order_number_seq; -- order numbers 001, 002, …
@@ -314,9 +316,9 @@ begin
   select * into s from public."StoreSettings" where id = 1;
   return jsonb_build_object(
     'isOpen', s."isOpen",
-    'ordersToday', (select count(*) from public."Order" where "orderStatus" in ('PLACED', 'PREPARING', 'READY', 'COMPLETED') and "paidAt" >= public.ist_start(public.ist_today())),
-    'revenueToday', (select coalesce(sum("totalAmount"), 0) from public."Order" where "orderStatus" in ('PLACED', 'PREPARING', 'READY', 'COMPLETED') and "paidAt" >= public.ist_start(public.ist_today())),
-    'toConfirm', (select count(*) from public."Order" where "orderStatus" = 'PENDING_PAYMENT' and "upiRef" is not null),
+    'ordersToday', (select count(*) from public."Order" where "orderStatus" <> 'CANCELLED' and "acceptedAt" >= public.ist_start(public.ist_today())),
+    'revenueToday', (select coalesce(sum("totalAmount"), 0) from public."Order" where "orderStatus" <> 'CANCELLED' and "acceptedAt" >= public.ist_start(public.ist_today())),
+    'toConfirm', (select count(*) from public."Order" where "orderStatus" = 'PLACED'), -- paid, waiting for the owner to accept
     'toPack', (select count(*) from public."Order" where "orderStatus" in ('PLACED', 'PREPARING')),
     'ready', (select count(*) from public."Order" where "orderStatus" = 'READY'),
     'setup', jsonb_build_object('roomNumber', s."roomNumber" <> '', 'upiId', s."upiId" <> '', 'stockEntered', exists (select 1 from public."Product" where stock > 0)));
@@ -585,16 +587,16 @@ begin
   if not found then raise exception 'This order is not waiting for a payment check. It may have just changed, so please refresh.'; end if;
 end $$;
 
-/** Moves an order forward only: PLACED -> PREPARING -> READY -> COMPLETED (steps may be skipped). */
+/** Moves an order forward only: PLACED -> PREPARING -> READY -> COMPLETED (steps may be skipped). Leaving PLACED = the owner accepted it. */
 create function public.admin_set_status(p_id text, p_status text) returns void language plpgsql volatile security definer set search_path = public as $$
 begin
   perform public.require_admin();
   if p_status = 'PREPARING' then
-    update public."Order" set "orderStatus" = 'PREPARING', "preparingAt" = now() where id = p_id and "orderStatus" = 'PLACED';
+    update public."Order" set "orderStatus" = 'PREPARING', "preparingAt" = now(), "acceptedAt" = coalesce("acceptedAt", now()) where id = p_id and "orderStatus" = 'PLACED';
   elsif p_status = 'READY' then
-    update public."Order" set "orderStatus" = 'READY', "readyAt" = now() where id = p_id and "orderStatus" in ('PLACED', 'PREPARING');
+    update public."Order" set "orderStatus" = 'READY', "readyAt" = now(), "acceptedAt" = coalesce("acceptedAt", now()) where id = p_id and "orderStatus" in ('PLACED', 'PREPARING');
   elsif p_status = 'COMPLETED' then
-    update public."Order" set "orderStatus" = 'COMPLETED', "completedAt" = now() where id = p_id and "orderStatus" in ('PLACED', 'PREPARING', 'READY');
+    update public."Order" set "orderStatus" = 'COMPLETED', "completedAt" = now(), "acceptedAt" = coalesce("acceptedAt", now()) where id = p_id and "orderStatus" in ('PLACED', 'PREPARING', 'READY');
   else
     raise exception 'Unknown order status';
   end if;
@@ -613,7 +615,36 @@ begin
   if not found then raise exception 'This order can no longer be cancelled. It may have just changed, so please refresh.'; end if;
 end $$;
 
-/** Sales = orders whose payment the owner confirmed and that were not cancelled, counted on the IST day they were paid. */
+/** A sale made outside the website (cash or UPI in person). Counts in sales straight away; like website orders, it does not change stock. */
+create function public.admin_record_sale(p_name text, p_phone text, p_items jsonb) returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  o public."Order";
+  v_name text := coalesce(nullif(trim(coalesce(p_name, '')), ''), 'Walk-in');
+  v_phone text := public.normalize_phone(p_phone);
+begin
+  perform public.require_admin();
+  if length(v_name) > 60 then raise exception 'Name is too long'; end if;
+  if trim(coalesce(p_phone, '')) <> '' and v_phone = '' then raise exception 'Enter a valid 10-digit mobile number, or leave it empty'; end if;
+  if jsonb_typeof(p_items) is distinct from 'array' or jsonb_array_length(p_items) = 0 then raise exception 'Add at least one item'; end if;
+  if jsonb_array_length(p_items) > 40 then raise exception 'Too many different items in one sale'; end if;
+  if exists (select 1 from jsonb_array_elements(p_items) e
+             where jsonb_typeof(e -> 'productId') is distinct from 'string' or length(e ->> 'productId') > 40
+                or jsonb_typeof(e -> 'quantity') is distinct from 'number' or (e ->> 'quantity') !~ '^([1-9]|[1-4][0-9]|50)$')
+     or exists (select 1 from public.cart_lines(p_items) l left join public."Product" p on p.id = l.pid where p.id is null) then
+    raise exception 'One of the items cannot be recorded. Please refresh the page and try again.';
+  end if;
+
+  insert into public."Order" ("orderNumber", "customerName", "customerPhone", "totalAmount", "orderStatus", source, "paidAt", "acceptedAt", "completedAt")
+  values (lpad(nextval('public.order_number_seq')::text, 3, '0'), v_name, v_phone,
+          (select sum(p.price * l.qty) from public.cart_lines(p_items) l join public."Product" p on p.id = l.pid), 'COMPLETED', 'OFFLINE', now(), now(), now())
+  returning * into o;
+  insert into public."OrderItem" ("orderId", "productId", "productNameSnapshot", "unitPriceSnapshot", quantity, subtotal)
+  select o.id, p.id, p.name, p.price, l.qty, p.price * l.qty from public.cart_lines(p_items) l join public."Product" p on p.id = l.pid;
+  return public.admin_order_json(o);
+end $$;
+
+/** Sales = orders the owner accepted (website or offline) that were not cancelled, counted on the IST day they were accepted. */
 create function public.admin_analytics(p_from date default null, p_to date default null) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare
@@ -625,23 +656,23 @@ begin
   if v_to - v_from + 1 not between 1 and 366 then raise exception 'Choose a date range between 1 day and 1 year.'; end if;
   return (
     with paid as (
-      select * from public."Order" where "orderStatus" in ('PLACED', 'PREPARING', 'READY', 'COMPLETED')
+      select * from public."Order" where "acceptedAt" is not null and "orderStatus" <> 'CANCELLED'
     ), in_range as (
-      select * from paid where "paidAt" >= public.ist_start(v_from) and "paidAt" < public.ist_start(v_to + 1)
+      select * from paid where "acceptedAt" >= public.ist_start(v_from) and "acceptedAt" < public.ist_start(v_to + 1)
     ), items as (
       select i.*, p.name as product_name, c.name as category_name
       from public."OrderItem" i join in_range o on o.id = i."orderId"
       join public."Product" p on p.id = i."productId" join public."Category" c on c.id = p."categoryId"
     )
     select jsonb_build_object(
-      'today', (select jsonb_build_object('revenue', coalesce(sum("totalAmount"), 0), 'orders', count(*)) from paid where "paidAt" >= public.ist_start(v_today)),
-      'week', (select jsonb_build_object('revenue', coalesce(sum("totalAmount"), 0), 'orders', count(*)) from paid where "paidAt" >= public.ist_start(v_today - 6)),
-      'month', (select jsonb_build_object('revenue', coalesce(sum("totalAmount"), 0), 'orders', count(*)) from paid where "paidAt" >= public.ist_start(date_trunc('month', v_today)::date)),
+      'today', (select jsonb_build_object('revenue', coalesce(sum("totalAmount"), 0), 'orders', count(*)) from paid where "acceptedAt" >= public.ist_start(v_today)),
+      'week', (select jsonb_build_object('revenue', coalesce(sum("totalAmount"), 0), 'orders', count(*)) from paid where "acceptedAt" >= public.ist_start(v_today - 6)),
+      'month', (select jsonb_build_object('revenue', coalesce(sum("totalAmount"), 0), 'orders', count(*)) from paid where "acceptedAt" >= public.ist_start(date_trunc('month', v_today)::date)),
       'allTimeOrders', (select count(*) from paid),
       'range', (select jsonb_build_object('from', v_from, 'to', v_to, 'revenue', coalesce(sum("totalAmount"), 0), 'orders', count(*)) from in_range),
       'daily', (select jsonb_agg(jsonb_build_object('date', to_char(d, 'YYYY-MM-DD'),
-                  'revenue', (select coalesce(sum("totalAmount"), 0) from in_range where ("paidAt" at time zone 'Asia/Kolkata')::date = d::date),
-                  'orders', (select count(*) from in_range where ("paidAt" at time zone 'Asia/Kolkata')::date = d::date)) order by d)
+                  'revenue', (select coalesce(sum("totalAmount"), 0) from in_range where ("acceptedAt" at time zone 'Asia/Kolkata')::date = d::date),
+                  'orders', (select count(*) from in_range where ("acceptedAt" at time zone 'Asia/Kolkata')::date = d::date)) order by d)
                 from generate_series(v_from, v_to, interval '1 day') d),
       'bestSellers', (select coalesce(jsonb_agg(b order by (b ->> 'quantity')::int desc, (b ->> 'revenue')::int desc), '[]') from (
                   select jsonb_build_object('name', min(product_name), 'quantity', sum(quantity), 'revenue', sum(subtotal)) b
@@ -708,7 +739,7 @@ grant execute on function public.admin_me(), public.admin_dashboard(), public.ad
   public.admin_products(), public.admin_save_product(text, jsonb), public.admin_delete_product(text), public.admin_adjust_stock(jsonb, text),
   public.admin_stock_history(text, text, int, int), public.admin_orders(text, date, date, text, int), public.admin_order(text),
   public.admin_confirm_payment(text), public.admin_set_status(text, text), public.admin_cancel_order(text, text),
-  public.admin_analytics(date, date), public.admin_test_alert() to authenticated;
+  public.admin_analytics(date, date), public.admin_test_alert(), public.admin_record_sale(text, text, jsonb) to authenticated;
 
 -- Live updates: the shop listens for product changes, the owner's admin page for order changes.
 -- Supabase only sends a change to someone allowed to read that row, so these read rules are also what limits live updates.

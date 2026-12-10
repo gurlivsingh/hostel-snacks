@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { dateTime, rpc, inr, type OrderStatus } from '../lib'
-import { Icon, Notice, Spinner } from '../ui'
+import { Icon, Notice, Spinner, Stepper } from '../ui'
 import { PageTitle, StatusBadge, useLiveVersion, type AdminOrder } from './AdminApp'
+import type { AdminProduct } from './Products'
 
 type OrdersResponse = { orders: AdminOrder[]; total: number; pageSize: number; counts: Record<string, number> }
 
@@ -10,7 +11,7 @@ type OrdersResponse = { orders: AdminOrder[]; total: number; pageSize: number; c
 const TABS = [
   { key: 'all', label: 'All' },
   { key: 'confirm', label: 'Check payment' },
-  { key: 'new', label: 'Paid · new' },
+  { key: 'new', label: 'To accept' },
   { key: 'preparing', label: 'Preparing' },
   { key: 'ready', label: 'Ready' },
   { key: 'completed', label: 'Completed' },
@@ -18,9 +19,10 @@ const TABS = [
   { key: 'unpaid', label: 'Not paid yet' },
 ]
 const needsCheck = (o: AdminOrder) => o.orderStatus === 'PENDING_PAYMENT' && !!o.upiRef
+const whatsApp = (phone: string) => `https://wa.me/91${phone}`
 
 const NEXT: Partial<Record<OrderStatus, { status: 'PREPARING' | 'READY' | 'COMPLETED'; label: string }>> = {
-  PLACED: { status: 'PREPARING', label: 'Start preparing' },
+  PLACED: { status: 'PREPARING', label: 'Accept order' },
   PREPARING: { status: 'READY', label: 'Mark ready' },
   READY: { status: 'COMPLETED', label: 'Mark picked up' },
 }
@@ -34,6 +36,7 @@ export default function Orders() {
   const [search, setSearch] = useState(params.get('q') ?? '')
   const [data, setData] = useState<OrdersResponse>()
   const [error, setError] = useState('')
+  const [recording, setRecording] = useState(false)
   const set = (changes: Record<string, string | null>) =>
     setParams((p) => { for (const [k, v] of Object.entries(changes)) { if (v) p.set(k, v); else p.delete(k) } return p }, { replace: true })
 
@@ -69,6 +72,7 @@ export default function Orders() {
   return (
     <div className="animate-rise">
       <PageTitle title="Orders">
+        <button type="button" className="btn btn-solid btn-sm" onClick={() => setRecording(true)}><Icon name="plus" size={16} /> Record offline sale</button>
         <button type="button" className="btn btn-sm" onClick={refresh}><Icon name="refresh" size={16} /> Refresh</button>
       </PageTitle>
 
@@ -102,6 +106,7 @@ export default function Orders() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold tracking-wider">{o.orderNumber}</span>
                       <StatusBadge status={o.orderStatus} upiRef={o.upiRef} />
+                      {o.source === 'OFFLINE' && <span className="caption">Offline sale</span>}
                       <span className="text-xs text-espresso">{dateTime(o.createdAt)}</span>
                     </div>
                     <p className="mt-2">{o.customerName} · <span className="text-espresso">{o.customerPhone}</span></p>
@@ -110,6 +115,7 @@ export default function Orders() {
                   </button>
                   <div className="flex items-center gap-3">
                     <span className="text-lg font-bold tabular-nums">{inr(o.totalAmount)}</span>
+                    {o.customerPhone && <a href={whatsApp(o.customerPhone)} target="_blank" rel="noreferrer" className="btn btn-sm">WhatsApp</a>}
                     {needsCheck(o) && (
                       <button type="button" className="btn btn-solid btn-sm" onClick={() => act(o, 'admin_confirm_payment', {}).catch(() => {})}>Payment received</button>
                     )}
@@ -133,6 +139,7 @@ export default function Orders() {
         </>
       )}
 
+      {recording && <RecordSale onClose={() => setRecording(false)} onSaved={() => { setRecording(false); refresh() }} />}
       {openId && <OrderDrawer key={openId} id={openId} initial={open} onClose={() => set({ open: null })} act={act} live={live} />}
     </div>
   )
@@ -168,7 +175,7 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
   const next = order && NEXT[order.orderStatus]
   const canCancel = order && ['PENDING_PAYMENT', 'PLACED', 'PREPARING', 'READY'].includes(order.orderStatus)
   const times: [string, string | null][] = order
-    ? [['Placed', order.createdAt], ['Customer paid', order.paymentSubmittedAt], ['You confirmed', order.paidAt], ['Preparing', order.preparingAt], ['Ready', order.readyAt], ['Completed', order.completedAt], ['Cancelled', order.cancelledAt]]
+    ? [['Placed', order.createdAt], ['Customer paid', order.paymentSubmittedAt], ['Paid', order.paidAt], ['You accepted', order.acceptedAt], ['Preparing', order.preparingAt], ['Ready', order.readyAt], ['Completed', order.completedAt], ['Cancelled', order.cancelledAt]]
     : []
 
   return (
@@ -184,7 +191,12 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
 
             <div className="hairline mt-6 space-y-1 border-t pt-4">
               <p className="text-lg">{order.customerName}</p>
-              <a href={`tel:${order.customerPhone}`} className="inline-flex items-center gap-2 text-sm hover:underline"><Icon name="phone" size={16} /> {order.customerPhone}</a>
+              {order.customerPhone && (
+                <div className="flex flex-wrap items-center gap-4">
+                  <a href={`tel:${order.customerPhone}`} className="inline-flex items-center gap-2 text-sm hover:underline"><Icon name="phone" size={16} /> {order.customerPhone}</a>
+                  <a href={whatsApp(order.customerPhone)} target="_blank" rel="noreferrer" className="btn btn-sm">Message on WhatsApp</a>
+                </div>
+              )}
             </div>
 
             <ul className="hairline mt-4 space-y-2 border-t pt-4 text-sm">
@@ -201,7 +213,9 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
               {times.filter(([, t]) => t).map(([label, t]) => (
                 <div key={label} className="contents"><dt className="text-espresso">{label}</dt><dd>{dateTime(t!)}</dd></div>
               ))}
-              <dt className="text-espresso">Name on UPI</dt><dd className="font-bold">{order.upiRef ?? 'Not sent yet'}</dd>
+              {order.source === 'OFFLINE'
+                ? <><dt className="text-espresso">Payment</dt><dd className="font-bold">Offline sale</dd></>
+                : <><dt className="text-espresso">Name on UPI</dt><dd className="font-bold">{order.upiRef ?? 'Not sent yet'}</dd></>}
             </dl>
             {order.cancelReason && <Notice className="mt-4">Cancel reason: {order.cancelReason}</Notice>}
             {error && <Notice tone="error" className="mt-4">{error}</Notice>}
@@ -217,7 +231,7 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
                 </div>
               )}
               {next && <button type="button" disabled={busy} className="btn btn-solid w-full" onClick={() => run('admin_set_status', { p_status: next.status })}>{next.label}</button>}
-              {order.orderStatus === 'PLACED' && <button type="button" disabled={busy} className="btn w-full" onClick={() => run('admin_set_status', { p_status: 'READY' })}>Skip to ready for pickup</button>}
+              {order.orderStatus === 'PLACED' && <button type="button" disabled={busy} className="btn w-full" onClick={() => run('admin_set_status', { p_status: 'READY' })}>Accept and mark ready for pickup</button>}
               {canCancel && !cancelling && <button type="button" className="btn w-full border-danger text-danger hover:bg-danger hover:text-parchment" onClick={() => setCancelling(true)}>Cancel order</button>}
               {cancelling && (
                 <div className="animate-fade space-y-3 border border-danger p-4">
@@ -236,6 +250,68 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
             </div>
           </>
         )}
+      </div>
+    </div>
+  )
+}
+
+/** A sale made outside the website: pick what was sold, and it counts in sales right away. */
+function RecordSale({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const [products, setProducts] = useState<AdminProduct[]>()
+  const [qty, setQty] = useState<Record<string, number>>({})
+  const [name, setName] = useState('')
+  const [phone, setPhone] = useState('')
+  const [search, setSearch] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => { rpc<AdminProduct[]>('admin_products').then(setProducts, (e: Error) => setError(e.message)) }, [])
+
+  const lines = Object.entries(qty).filter(([, n]) => n > 0)
+  const total = lines.reduce((sum, [id, n]) => sum + (products?.find((p) => p.id === id)?.price ?? 0) * n, 0)
+  const shown = products?.filter((p) => qty[p.id] || p.name.toLowerCase().includes(search.trim().toLowerCase()))
+
+  async function save() {
+    setBusy(true)
+    setError('')
+    try {
+      await rpc('admin_record_sale', { p_name: name, p_phone: phone, p_items: lines.map(([productId, quantity]) => ({ productId, quantity })) })
+      onSaved()
+    } catch (e) {
+      setError((e as Error).message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end" role="dialog" aria-modal="true" aria-label="Record offline sale">
+      <button type="button" className="absolute inset-0 animate-fade bg-roast/60" onClick={onClose} aria-label="Close" />
+      <div className="relative flex h-full w-full max-w-lg animate-slide flex-col bg-parchment">
+        <div className="space-y-3 p-6 pb-3">
+          <button type="button" onClick={onClose} className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center" aria-label="Close"><Icon name="x" /></button>
+          <h2 className="display text-4xl tracking-normal">Offline sale</h2>
+          <p className="text-sm text-espresso">For things sold outside the website. It is counted in sales straight away. Stock is not changed, the same as website orders.</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <input className="input" placeholder="Customer name (optional)" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
+            <input className="input" placeholder="Phone (optional)" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={16} />
+          </div>
+          <input className="input" type="search" placeholder="Search products" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
+        <ul className="flex-1 space-y-2 overflow-y-auto px-6">
+          {!shown ? <Spinner /> : shown.map((p) => (
+            <li key={p.id} className="hairline flex items-center justify-between gap-3 border-b py-2">
+              <span className="min-w-0 text-sm">{p.name} <span className="text-espresso">{inr(p.price)}</span></span>
+              {qty[p.id]
+                ? <div className="w-32 shrink-0"><Stepper value={qty[p.id]} max={50} onChange={(n) => setQty({ ...qty, [p.id]: n })} label={p.name} /></div>
+                : <button type="button" className="btn btn-sm shrink-0" onClick={() => setQty({ ...qty, [p.id]: 1 })}><Icon name="plus" size={16} /> Add</button>}
+            </li>
+          ))}
+        </ul>
+        <div className="hairline space-y-3 border-t p-6">
+          {error && <Notice tone="error">{error}</Notice>}
+          <button type="button" className="btn btn-solid w-full" disabled={busy || lines.length === 0} onClick={save}>
+            {busy ? 'Saving…' : `Record sale · ${inr(total)}`}
+          </button>
+        </div>
       </div>
     </div>
   )

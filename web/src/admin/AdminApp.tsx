@@ -12,6 +12,7 @@ export type AdminOrder = {
   id: string; orderNumber: string; customerName: string; customerPhone: string; totalAmount: number
   orderStatus: OrderStatus; upiRef: string | null; createdAt: string; paymentSubmittedAt: string | null; paidAt: string | null
   preparingAt: string | null; readyAt: string | null; completedAt: string | null; cancelledAt: string | null; cancelReason: string | null
+  acceptedAt: string | null; source: 'ONLINE' | 'OFFLINE'
   items: { id: string; productNameSnapshot: string; unitPriceSnapshot: number; quantity: number; subtotal: number }[]
 }
 
@@ -243,7 +244,7 @@ export function StatusBadge({ status, upiRef }: { status: OrderStatus; upiRef?: 
     READY: 'border-2 border-onyx', COMPLETED: 'text-ok border border-ok', CANCELLED: 'text-danger border border-danger',
   }
   const label: Record<string, string> = {
-    CHECK: 'Check payment', PENDING_PAYMENT: 'Not paid', PLACED: 'Paid · new', PREPARING: 'Preparing', READY: 'Ready', COMPLETED: 'Completed', CANCELLED: 'Cancelled',
+    CHECK: 'Check payment', PENDING_PAYMENT: 'Not paid', PLACED: 'Paid · to accept', PREPARING: 'Preparing', READY: 'Ready', COMPLETED: 'Completed', CANCELLED: 'Cancelled',
   }
   return <span className={`inline-flex h-6 items-center rounded-xs px-2 text-[11px] font-bold whitespace-nowrap uppercase ${style[key]}`}>{label[key]}</span>
 }
