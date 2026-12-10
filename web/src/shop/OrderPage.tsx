@@ -165,20 +165,12 @@ function Headline({ order, firstName }: { order: PublicOrder; firstName: string 
   }
 }
 
-/** QR for a UPI link, drawn as SVG. Pure black on white on purpose: scanners need the contrast. */
+/** QR for a UPI link as a plain black-on-white image: phones' forced dark mode greys out inline SVG but leaves images alone. */
 function QrCode({ text, label }: { text: string; label: string }) {
   const qr = qrcode(0, 'M')
   qr.addData(text)
   qr.make()
-  const n = qr.getModuleCount()
-  let d = ''
-  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c},${r}h1v1h-1z`
-  return (
-    <svg viewBox={`-3 -3 ${n + 6} ${n + 6}`} role="img" aria-label={label} shapeRendering="crispEdges" className="aspect-square w-full max-w-60">
-      <rect x={-3} y={-3} width={n + 6} height={n + 6} fill="#fff" />
-      <path d={d} fill="#000" />
-    </svg>
-  )
+  return <img src={qr.createDataURL(8, 24)} alt={label} className="aspect-square w-full max-w-60 bg-white [image-rendering:pixelated]" />
 }
 
 function PayPanel({ order, phone, onUpdate }: { order: PublicOrder; phone: string; onUpdate: (o: PublicOrder) => void }) {

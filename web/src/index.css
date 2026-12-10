@@ -95,6 +95,7 @@
 @media (max-width: 639px) {
   h1.display, h2.display { font-size: 2.25rem; line-height: 1; letter-spacing: -0.02em; }
   .animate-rise, .animate-fade, .animate-slide, .animate-pulse-dot { animation: none; }
+  .btn-solid, .btn-solid:hover { background: #000; color: #fff; border-color: #000; } /* full contrast, survives forced dark mode */
 }
 
 @media (prefers-reduced-motion: reduce) {
