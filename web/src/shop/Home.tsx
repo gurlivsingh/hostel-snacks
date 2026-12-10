@@ -98,7 +98,7 @@ function Hero() {
   const { store } = useStore().data!
   return (
     <section className="bg-roast text-parchment">
-      <div className="mx-auto max-w-6xl px-4 pt-12 pb-14 sm:pt-20 sm:pb-20">
+      <div className="mx-auto max-w-6xl px-4 pt-8 pb-10 sm:pt-20 sm:pb-20">
         <p className="caption flex items-center gap-2 text-parchment/80">
           <Dot on={store.isOpen} />
           {store.isOpen ? 'Open now' : 'Closed right now'}
@@ -130,7 +130,7 @@ function Marquee({ words }: { words: string[] }) {
     </span>
   ))
   return (
-    <div className="hairline overflow-hidden border-b bg-linen py-3" aria-hidden="true">
+    <div className="hairline hidden overflow-hidden border-b bg-linen py-3 sm:block" aria-hidden="true">
       <div className="display flex w-max animate-marquee text-3xl">
         {row}
         {row}
