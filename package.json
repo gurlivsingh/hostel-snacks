@@ -1,0 +1,15 @@
+{
+  "name": "hostel-snacks",
+  "private": true,
+  "type": "module",
+  "workspaces": ["server", "web"],
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "db": "npm install --prefix devdb --no-audit --no-fund && node devdb/index.mjs",
+    "dev:server": "npm run dev -w server",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build -w web && npm run build -w server",
+    "start": "npm start -w server",
+    "test": "npm test -w server"
+  }
+}

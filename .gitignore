@@ -1,0 +1,8 @@
+node_modules
+dist
+.env
+server/src/generated
+devdb/data
+devdb/test-data
+*.log
+.claude/

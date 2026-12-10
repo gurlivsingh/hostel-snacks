@@ -1,0 +1,95 @@
+@import "tailwindcss";
+
+/* Theme: Refero "Amrit Palace" — parchment canvas, onyx text, one saffron accent, sharp corners,
+   hairlines instead of shadows, light uppercase serif display type, 0.4s soft easing. */
+@theme {
+  --color-parchment: #d8cbb8;
+  --color-ivory: #e6dccd; /* lighter tone for inputs and panels */
+  --color-linen: #bfb4a3;
+  --color-stone: #b6ab9c; /* hairlines */
+  --color-walnut: #978e81; /* decorative only: too light for text */
+  --color-espresso: #575148; /* secondary text; theme's #615b53 darkened to pass WCAG AA */
+  --color-onyx: #2c2c2c;
+  --color-roast: #292622;
+  --color-saffron: #d49653;
+  --color-danger: #8f2f1f;
+  --color-ok: #3d5a2a;
+
+  --font-display: "Cormorant Garamond", "TT Ramillas", Georgia, serif;
+  --font-sans: "Satoshi", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --radius-xs: 3px;
+  --ease-soft: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+
+  --animate-rise: rise 0.5s var(--ease-soft) both;
+  --animate-fade: fade 0.4s ease both;
+  --animate-bump: bump 0.4s var(--ease-soft);
+  --animate-marquee: marquee 27s linear infinite;
+  --animate-slide: slide 0.4s var(--ease-soft) both;
+  --animate-pulse-dot: pulse-dot 2s ease-in-out infinite;
+
+  @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes bump { 40% { transform: scale(1.35); } }
+  @keyframes marquee { to { transform: translateX(-50%); } }
+  @keyframes slide { from { opacity: 0; transform: translateX(28px); } }
+  @keyframes pulse-dot { 50% { opacity: 0.35; } }
+}
+
+@layer base {
+  html {
+    background: var(--color-parchment);
+    color: var(--color-onyx);
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    font-family: var(--font-sans);
+    font-weight: 500;
+    font-size: 15px;
+    line-height: 1.4;
+    letter-spacing: -0.01em;
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible { outline: 2px solid var(--color-onyx); outline-offset: 2px; }
+  ::selection { background: var(--color-saffron); color: var(--color-onyx); }
+  input, select, textarea, button { font: inherit; letter-spacing: inherit; color: inherit; }
+  button:not(:disabled), [role="button"] { cursor: pointer; }
+}
+
+@layer components {
+  .display { font-family: var(--font-display); font-weight: 300; text-transform: uppercase; letter-spacing: -0.04em; line-height: 0.86; }
+  .caption { font-size: 12px; text-transform: uppercase; letter-spacing: 0.02em; color: var(--color-espresso); }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 44px; padding: 0 20px; border: 1px solid var(--color-onyx); border-radius: var(--radius-xs);
+    font-size: 14px; text-transform: uppercase; white-space: nowrap;
+    transition: background-color 0.4s var(--ease-soft), color 0.4s var(--ease-soft), border-color 0.4s var(--ease-soft), transform 0.15s;
+  }
+  .btn:hover { background: var(--color-onyx); color: var(--color-parchment); }
+  .btn:active { transform: scale(0.98); }
+  .btn:disabled { opacity: 0.45; pointer-events: none; }
+  .btn-solid { background: var(--color-onyx); color: var(--color-parchment); }
+  .btn-solid:hover { background: var(--color-roast); }
+  .btn-light { border-color: var(--color-parchment); color: var(--color-parchment); }
+  .btn-light:hover { background: var(--color-parchment); color: var(--color-onyx); }
+  .btn-sm { min-height: 36px; padding: 0 12px; font-size: 13px; }
+  .input {
+    width: 100%; min-height: 44px; padding: 10px 12px; border-radius: var(--radius-xs);
+    background: var(--color-ivory); border: 1px solid var(--color-espresso);
+    transition: border-color 0.4s var(--ease-soft);
+  }
+  .input:focus { border-color: var(--color-onyx); outline: 2px solid var(--color-onyx); outline-offset: -1px; }
+  .link { text-decoration: underline; text-underline-offset: 3px; }
+  .hairline { border-color: var(--color-stone); }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px;
+    border: 1px solid var(--color-onyx); border-radius: var(--radius-xs); font-size: 13px; text-transform: uppercase; white-space: nowrap;
+    transition: background-color 0.4s var(--ease-soft), color 0.4s var(--ease-soft);
+  }
+  .chip[aria-pressed="true"] { background: var(--color-onyx); color: var(--color-parchment); }
+  .no-scrollbar { scrollbar-width: none; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
