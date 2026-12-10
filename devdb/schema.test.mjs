@@ -126,41 +126,35 @@ test('checkout checks every input and takes prices from the database', async () 
   assert.equal((await product('Maggi')).stock, 7) // orders never change stock
 })
 
-test('UPI payment: customer sends their UPI name and sees the pickup room, owner confirms', async () => {
+test('UPI payment: I have paid + UPI name places the order and shows the pickup room', async () => {
   const maggi = await product('Maggi')
   const { order } = await anon('create_order', 'Ravi', '9123456780', items([maggi.id, 1]))
   await rejects(anon('track_order', order.orderNumber, '9000000000'), /No order found/)
   await rejects(anon('submit_payment', order.orderNumber, '9123456780', ' '), /name shown on your UPI/)
   const sent = await anon('submit_payment', order.orderNumber.toLowerCase(), '9123456780', '  Ravi   Kumar ')
   assert.equal(sent.upiRef, 'Ravi Kumar')
-  assert.ok(sent.paymentSubmittedAt)
+  assert.equal(sent.orderStatus, 'PLACED')
+  assert.ok(sent.paidAt)
   assert.equal(sent.pickup.roomNumber, '214')
+  assert.equal(sent.payTo, null)
+  await rejects(anon('submit_payment', order.orderNumber, '9123456780', 'Ravi K'), /no longer waiting/)
 
   const other = (await anon('create_order', 'Meera', '9988776655', items([maggi.id, 1]))).order
   assert.equal(other.pickup, null)
 
-  const dash = await owner('admin_dashboard')
-  assert.equal(dash.toConfirm, 1)
-  const list = await owner('admin_orders', 'confirm', null, null, null, 1)
+  const list = await owner('admin_orders', 'new', null, null, null, 1)
   assert.equal(list.orders.length, 1)
-  assert.equal(list.counts.confirm, 1)
-  assert.equal(list.counts.unpaid, 2)
+  assert.equal(list.counts.unpaid, 2) // Meera + the order from the checkout test
   const id = list.orders[0].id
-  assert.equal(list.orders[0].items[0].productNameSnapshot, 'Maggi')
-
-  await rejects(owner('admin_confirm_payment', (await owner('admin_orders', 'unpaid', null, null, 'Meera', 1)).orders[0].id), /not waiting for a payment check/)
-  await owner('admin_confirm_payment', id)
-  const tracked = await anon('track_order', order.orderNumber, '09123456780')
-  assert.equal(tracked.orderStatus, 'PLACED')
-  assert.equal(tracked.pickup.roomNumber, '214')
-  assert.equal(tracked.payTo, null)
-  await rejects(anon('submit_payment', order.orderNumber, '9123456780', 'Ravi K'), /no longer waiting/)
+  assert.equal(list.orders[0].upiRef, 'Ravi Kumar')
+  assert.equal((await owner('admin_dashboard')).toPack, 1)
 
   await owner('admin_set_status', id, 'READY')
   await rejects(owner('admin_set_status', id, 'PREPARING'), /cannot move/)
   await owner('admin_set_status', id, 'COMPLETED')
+  assert.equal((await anon('track_order', order.orderNumber, '09123456780')).orderStatus, 'COMPLETED')
   await rejects(owner('admin_cancel_order', id, 'oops'), /can no longer be cancelled/)
-  await rejects(owner('admin_cancel_order', other.id ?? (await owner('admin_orders', 'unpaid', null, null, 'Meera', 1)).orders[0].id, 'x'), /short reason/)
+  await rejects(owner('admin_cancel_order', (await owner('admin_orders', 'unpaid', null, null, 'Meera', 1)).orders[0].id, 'x'), /short reason/)
 
   const stats = await owner('admin_analytics', null, null)
   assert.equal(stats.today.revenue, 20)
@@ -208,8 +202,7 @@ test('products and categories: create, edit, protected delete', async () => {
   assert.equal((await as('anon', `select count(*)::int n from "Product"`))[0].n, 23) // hidden products are hidden from direct reads too
 })
 
-test('one phone cannot pile up unpaid orders', async () => {
+test('one phone can place as many unpaid orders as it likes', async () => {
   const maggi = await product('Maggi')
-  for (let i = 0; i < 3; i++) await anon('create_order', 'Spam', '9000000001', items([maggi.id, 1]))
-  await rejects(anon('create_order', 'Spam', '9000000001', items([maggi.id, 1])), /already have unpaid orders/)
+  for (let i = 0; i < 5; i++) await anon('create_order', 'Many', '9000000001', items([maggi.id, 1]))
 })

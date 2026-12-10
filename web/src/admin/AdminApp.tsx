@@ -123,10 +123,10 @@ function Shell({ user, onLogout }: { user: string; onLogout: () => void }) {
       .channel(`admin-${crypto.randomUUID()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'Order' }, async (payload) => {
         bump()
-        // Alert once per UPI name sent: the customer says they paid, so the owner should check.
+        // Alert once per order when the customer presses "I've paid" (that places it).
         const row = payload.new as Partial<AdminOrder>
-        if (row.orderStatus !== 'PENDING_PAYMENT' || !row.upiRef || !row.id || toasted.has(row.id + row.upiRef)) return
-        toasted.add(row.id + row.upiRef)
+        if (row.orderStatus !== 'PLACED' || !row.upiRef || !row.id || toasted.has(row.id)) return
+        toasted.add(row.id)
         const order = await rpc<AdminOrder>('admin_order', { p_id: row.id }).catch(() => null)
         if (!order) return
         const id = Date.now() + Math.random()
@@ -204,7 +204,7 @@ function Shell({ user, onLogout }: { user: string; onLogout: () => void }) {
         {toasts.map(({ id, order }) => (
           <div key={id} className="animate-slide bg-onyx p-4 text-parchment">
             <div className="flex items-start justify-between gap-3">
-              <p className="caption flex items-center gap-2 text-saffron"><Icon name="bell" size={16} /> New order · check payment</p>
+              <p className="caption flex items-center gap-2 text-saffron"><Icon name="bell" size={16} /> New paid order</p>
               <button type="button" onClick={() => dismiss(id)} aria-label="Dismiss" className="-m-1 p-1"><Icon name="x" size={16} /></button>
             </div>
             <p className="mt-2 text-lg font-bold tracking-wider">{order.orderNumber} · {inr(order.totalAmount)}</p>

@@ -233,11 +233,7 @@ begin
     raise exception 'Your cart has an item that cannot be ordered. Please refresh the page and try again.';
   end if;
 
-  -- shortcut: simple anti-spam limits instead of per-IP rate limiting (no server here); raise them if a real rush hits them.
-  if (select count(*) from public."Order" where "customerPhone" = v_phone and "orderStatus" = 'PENDING_PAYMENT'
-      and "upiRef" is null and "createdAt" > now() - interval '1 hour') >= 3 then
-    raise exception 'You already have unpaid orders. Pay for one of them (open Track order) or try again in an hour.';
-  end if;
+  -- shortcut: one store-wide flood limit instead of per-IP rate limiting (no server here); raise it if a real rush hits it.
   if (select count(*) from public."Order" where "createdAt" > now() - interval '10 minutes') >= 60 then
     raise exception 'The store is very busy right now. Please try again in a few minutes.';
   end if;
@@ -273,7 +269,8 @@ begin
   return jsonb_build_object('order', public.public_order(o), 'phone', v_phone);
 end $$;
 
-/** "I've paid": the customer sends the name on their UPI account so the owner can spot the payment in their UPI app. */
+/** "I've paid": the customer sends the name on their UPI account and the order is placed straight away (owner's choice:
+    no payment check on the site; they look at the customer's screenshot at pickup). */
 create function public.submit_payment(p_order_number text, p_phone text, p_upi_ref text) returns jsonb
 language plpgsql volatile security definer set search_path = public as $$
 declare
@@ -284,7 +281,7 @@ begin
   if length(v_name) > 60 then raise exception 'Name is too long (max 60 characters)'; end if;
   select * into o from public."Order" where "orderNumber" = public.clean_order_number(p_order_number) and "customerPhone" = public.normalize_phone(p_phone);
   if not found then raise exception 'No order found with that order ID and mobile number.'; end if;
-  update public."Order" set "upiRef" = v_name, "paymentSubmittedAt" = now()
+  update public."Order" set "upiRef" = v_name, "paymentSubmittedAt" = now(), "orderStatus" = 'PLACED', "paidAt" = now()
   where id = o.id and "orderStatus" = 'PENDING_PAYMENT' returning * into o;
   if not found then raise exception 'This order is no longer waiting for payment.'; end if;
   return public.public_order(o);

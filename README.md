@@ -20,10 +20,10 @@ There is no server of our own. The website calls the database functions directly
 1. The customer places an order with their name and mobile number.
 2. Their order page shows a **UPI QR code with the exact amount and order ID filled in**.
 3. After paying, they type the **name on their UPI account** and press "I've paid". The page then shows the pickup room and asks them to bring their payment screenshot.
-4. The admin page gets a live alert (with an optional sound). Find that amount and name in your UPI app (or look at their screenshot) and press **Payment received**. If it's not there, press **Not received**.
-5. Move the order through Preparing → Ready → Completed. Their page updates within a few seconds.
+4. That places the order. The admin page gets a live alert (with an optional sound) with their name, UPI name and items. There is no confirm step.
+5. Optionally move the order through Preparing → Ready → Completed. Their page updates within a few seconds.
 
-The site can't see your bank account, so **always check your UPI app or their screenshot before handing over snacks**. Refunds are manual: if you cancel an order that was paid, send the money back by UPI yourself.
+The site can't see your bank account and anyone can press "I've paid", so **check their screenshot (or your UPI app) before handing over snacks**. There is no limit on unpaid orders per phone; only a store-wide cap of 60 orders per 10 minutes against floods. Refunds are manual: if you cancel an order that was paid, send the money back by UPI yourself.
 
 ### Stock is yours to change
 
@@ -103,18 +103,18 @@ npm run db
 - a signed-in account that isn't the owner gets nothing, and can't upload photos
 - the store stays closed without a room number and UPI ID
 - checkout: name, phone, cart shape and quantity checks; prices and totals from the database; stock limits
-- the UPI flow: customer sends their UPI name and then sees the pickup room, owner confirms once
+- the UPI flow: "I've paid" with a UPI name places the order and shows the pickup room
 - orders never change stock; order status only moves forward
 - stock edits: never negative, stale edits refused, history recorded (including text like ₹ and −)
 - products and categories: create, edit, protected delete, hidden products really hidden
-- one phone number can't pile up unpaid orders
+- one phone number can place as many orders as it likes
 
 Type-check the website with `npx -w web tsc --noEmit`.
 
 **Manual end-to-end check:**
 
 1. In Settings, add your UPI ID. Order something cheap from your phone and scan the QR and pay. Type the name on your UPI account and press "I've paid"; the page shows the pickup room.
-2. The admin shows "1 payment to check". Find the payment in your UPI app and press **Payment received**.
+2. The admin shows a "New paid order" alert.
 3. Move the order to Preparing → Ready → Completed; the customer's page follows within a few seconds.
 4. Stock didn't change; use − / + on the Stock page.
 

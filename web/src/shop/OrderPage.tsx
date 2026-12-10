@@ -80,6 +80,7 @@ export default function OrderPage() {
         <section className="mt-8 animate-rise bg-roast p-6 text-parchment sm:p-8">
           <p className="caption flex items-center gap-2 text-parchment/70"><Icon name="pin" size={16} /> Pick up from</p>
           <p className="display mt-4 text-[clamp(3.5rem,16vw,7rem)]">Room {order.pickup.roomNumber}</p>
+          <p className="mt-2 font-bold">Bring your payment screenshot.</p>
           {order.pickup.hostelName && <p className="mt-2 text-lg">{order.pickup.hostelName}</p>}
           {order.pickup.instructions && <p className="mt-4 max-w-lg text-sm whitespace-pre-line text-parchment/80">{order.pickup.instructions}</p>}
           {order.pickup.contactNumber && (
@@ -128,7 +129,7 @@ export default function OrderPage() {
           <span className="tabular-nums">{inr(order.totalAmount)}</span>
         </div>
         <p className="mt-2 text-sm text-espresso">
-          Payment: <b className="text-onyx">{order.paidAt ? 'Received' : order.upiRef ? 'Sent, bring your screenshot' : 'Not paid yet'}</b>
+          Payment: <b className="text-onyx">{order.paidAt ? 'Paid' : 'Not paid yet'}</b>
           {order.paidAt && <> · {dateTime(order.paidAt)}</>}
           {order.upiRef && <> · paid as {order.upiRef}</>} · Placed by {order.customerName}
         </p>
@@ -146,7 +147,7 @@ function Headline({ order, firstName }: { order: PublicOrder; firstName: string 
   const big = (text: string) => <h1 className="display mt-3 text-[clamp(3rem,11vw,5.5rem)]">{text}</h1>
   switch (order.orderStatus) {
     case 'PENDING_PAYMENT':
-      return big(order.upiRef ? 'Come pick it up' : `Pay ${inr(order.totalAmount)}`)
+      return big(`Pay ${inr(order.totalAmount)}`)
     case 'CANCELLED':
       return (
         <>
@@ -182,7 +183,6 @@ function QrCode({ text, label }: { text: string; label: string }) {
 
 function PayPanel({ order, phone, onUpdate }: { order: PublicOrder; phone: string; onUpdate: (o: PublicOrder) => void }) {
   const [name, setName] = useState('')
-  const [editing, setEditing] = useState(!order.upiRef)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const link = upiLink(order.payTo!, order.totalAmount, order.orderNumber)
@@ -193,7 +193,6 @@ function PayPanel({ order, phone, onUpdate }: { order: PublicOrder; phone: strin
     setError('')
     try {
       onUpdate(await rpc<PublicOrder>('submit_payment', { p_order_number: order.orderNumber, p_phone: phone, p_upi_ref: name }))
-      setEditing(false)
       setName('')
     } catch (err) {
       setError((err as Error).message)
@@ -201,16 +200,6 @@ function PayPanel({ order, phone, onUpdate }: { order: PublicOrder; phone: strin
       setBusy(false)
     }
   }
-
-  if (!editing && order.upiRef)
-    return (
-      <section className="mt-6 animate-rise space-y-4">
-        <Notice tone="warn">
-          Thanks! Come to the room below with your <b>payment screenshot</b> ready. You paid as <b>{order.upiRef}</b>.
-        </Notice>
-        <button type="button" className="link text-sm" onClick={() => setEditing(true)}>Typed the wrong name? Change it</button>
-      </section>
-    )
 
   return (
     <section className="mt-8 animate-rise bg-ivory p-6 sm:p-8">
