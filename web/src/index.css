@@ -37,6 +37,7 @@
 
 @layer base {
   html {
+    color-scheme: only light; /* stop phone browsers from auto-darkening the page and the QR */
     background: var(--color-parchment);
     color: var(--color-onyx);
     -webkit-tap-highlight-color: transparent;
@@ -67,7 +68,7 @@
   .btn:hover { background: var(--color-onyx); color: var(--color-parchment); }
   .btn:active { transform: scale(0.98); }
   .btn:disabled { opacity: 0.45; pointer-events: none; }
-  .btn-solid { background: var(--color-onyx); color: var(--color-parchment); }
+  .btn-solid { background: var(--color-onyx); color: var(--color-parchment); font-weight: 700; }
   .btn-solid:hover { background: var(--color-roast); }
   .btn-light { border-color: var(--color-parchment); color: var(--color-parchment); }
   .btn-light:hover { background: var(--color-parchment); color: var(--color-onyx); }

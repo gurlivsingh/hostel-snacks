@@ -75,4 +75,3 @@ export const ORDER_LABEL: Record<OrderStatus, string> = {
 export const upiLink = (payTo: { upiId: string; upiName: string }, amount: number, orderNumber: string) =>
   `upi://pay?pa=${payTo.upiId}&pn=${encodeURIComponent(payTo.upiName)}&am=${amount}&cu=INR&tn=${encodeURIComponent(`Order ${orderNumber}`)}`
 
-/** "123456789012" -> "1234 5678 9012" */

@@ -185,6 +185,7 @@ function PayPanel({ order, phone, onUpdate }: { order: PublicOrder; phone: strin
   const [editing, setEditing] = useState(!order.upiRef)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const link = upiLink(order.payTo!, order.totalAmount, order.orderNumber)
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -213,10 +214,18 @@ function PayPanel({ order, phone, onUpdate }: { order: PublicOrder; phone: strin
 
   return (
     <section className="mt-8 animate-rise bg-ivory p-6 sm:p-8">
-      <p className="caption text-onyx">Step 1 · Scan and pay {inr(order.totalAmount)}</p>
+      <p className="caption text-onyx">Step 1 · Pay {inr(order.totalAmount)} by UPI</p>
       <div className="mx-auto mt-5 w-full max-w-60">
-        <QrCode text={upiLink(order.payTo!, order.totalAmount, order.orderNumber)} label={`UPI QR code to pay ${inr(order.totalAmount)}`} />
+        <QrCode text={link} label={`UPI QR code to pay ${inr(order.totalAmount)}`} />
         <p className="mt-2 text-center text-sm text-espresso">Scan with any UPI app and pay <b className="text-onyx">{inr(order.totalAmount)}</b>. Take a screenshot after paying.</p>
+      </div>
+      <div className="mx-auto mt-6 max-w-md space-y-3">
+        <a href={link} className="btn btn-solid h-14 w-full text-base">Pay {inr(order.totalAmount)} in UPI app <Icon name="right" size={18} /></a>
+        <p className="text-center text-sm text-espresso">Or pay this UPI ID by hand:</p>
+        <dl className="hairline divide-y divide-stone border-y text-sm">
+          <CopyRow label="UPI ID" value={order.payTo!.upiId} />
+          <CopyRow label="Amount" value={String(order.totalAmount)} shown={inr(order.totalAmount)} />
+        </dl>
       </div>
 
       <form onSubmit={submit} className="hairline mt-8 space-y-4 border-t pt-6" noValidate>
@@ -228,6 +237,26 @@ function PayPanel({ order, phone, onUpdate }: { order: PublicOrder; phone: strin
         <button className="btn btn-solid w-full" disabled={busy}>{busy ? 'Sending…' : "I've paid"}</button>
       </form>
     </section>
+  )
+}
+
+function CopyRow({ label, value, shown = value }: { label: string; value: string; shown?: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <div className="flex items-center justify-between gap-3 py-2">
+      <dt className="text-espresso">{label}</dt>
+      <dd className="flex min-w-0 items-center gap-2">
+        <span className="truncate font-bold">{shown}</span>
+        <button
+          type="button"
+          aria-label={`Copy ${label}`}
+          className="flex h-9 w-9 shrink-0 items-center justify-center text-onyx hover:text-saffron"
+          onClick={() => navigator.clipboard?.writeText(value).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) }, () => {})}
+        >
+          <Icon name={copied ? 'check' : 'copy'} size={16} />
+        </button>
+      </dd>
+    </div>
   )
 }
 
