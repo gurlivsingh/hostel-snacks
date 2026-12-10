@@ -109,7 +109,10 @@ function Shell({ user, onLogout }: { user: string; onLogout: () => void }) {
 
   // Browsers only allow audio after a user gesture, so unlock it on the first tap.
   useEffect(() => {
-    const unlock = () => { audio.current ??= new AudioContext(); audio.current.resume() }
+    const unlock = () => {
+      audio.current ??= new AudioContext(); audio.current.resume()
+      if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission() // pop-up alerts when this tab is in the background
+    }
     window.addEventListener('pointerdown', unlock, { once: true })
     return () => window.removeEventListener('pointerdown', unlock)
   }, [])
@@ -134,6 +137,13 @@ function Shell({ user, onLogout }: { user: string; onLogout: () => void }) {
         setToasts((t) => [{ id, order }, ...t.filter((x) => x.order.id !== order.id)].slice(0, 4))
         setTimeout(() => dismiss(id), 15_000)
         if (soundRef.current && audio.current) chime(audio.current)
+        // shortcut: plain browser notification, shown only while the admin page is open in some tab (no push server); Android Chrome needs a service worker, so it falls back to the in-page alert.
+        try {
+          if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
+            const n = new Notification(`New paid order ${order.orderNumber} · ${inr(order.totalAmount)}`, { body: `${order.customerName}: ${order.items.map((i) => `${i.quantity}× ${i.productNameSnapshot}`).join(', ')}`, tag: order.id })
+            n.onclick = () => { window.focus(); navigate(`/admin/orders?open=${order.id}`); n.close() }
+          }
+        } catch { /* not supported here */ }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'Product' }, bump)
       .subscribe((status) => {
@@ -141,7 +151,7 @@ function Shell({ user, onLogout }: { user: string; onLogout: () => void }) {
         if (status === 'SUBSCRIBED') bump() // catch up on anything missed while disconnected
       })
     return () => { supabase.removeChannel(channel) }
-  }, [dismiss])
+  }, [dismiss, navigate])
 
   async function logout() {
     await supabase.auth.signOut().catch(() => {})
