@@ -7,9 +7,9 @@ import { BarChart, shortDate, Stat } from './Dashboard'
 type Summary = { revenue: number; orders: number }
 type AnalyticsData = {
   today: Summary; week: Summary; month: Summary; allTimeOrders: number
-  range: { from: string; to: string; revenue: number; orders: number }
-  daily: { date: string; revenue: number; orders: number }[]
-  bestSellers: { name: string; quantity: number; revenue: number }[]
+  range: { from: string; to: string; revenue: number; orders: number; profit: number; noCostRevenue: number }
+  daily: { date: string; revenue: number; orders: number; profit: number }[]
+  bestSellers: { name: string; quantity: number; revenue: number; profit: number | null }[]
   byCategory: { name: string; revenue: number }[]
 }
 
@@ -54,22 +54,25 @@ export default function Analytics() {
 
           <section className="mt-6">
             <p className="text-lg">
-              <b>{inr(data.range.revenue)}</b> from <b>{data.range.orders}</b> orders
+              <b>{inr(data.range.revenue)}</b> from <b>{data.range.orders}</b> orders · profit <b>{inr(data.range.profit)}</b>
               <span className="text-espresso"> · {shortDate(data.range.from)} – {shortDate(data.range.to)}</span>
             </p>
+            {data.range.noCostRevenue > 0 && (
+              <p className="mt-1 text-sm text-espresso">{inr(data.range.noCostRevenue)} of these sales are for products with no cost price, so they are left out of the profit. Add cost prices under Products → Edit.</p>
+            )}
             <h2 className="caption mt-6 text-onyx">Daily sales</h2>
-            <div className="mt-4"><BarChart format={inr} data={data.daily.map((d) => ({ key: d.date, label: shortDate(d.date), value: d.revenue, detail: `${d.orders} orders` }))} /></div>
+            <div className="mt-4"><BarChart format={inr} data={data.daily.map((d) => ({ key: d.date, label: shortDate(d.date), value: d.revenue, detail: `${d.orders} orders · profit ${inr(d.profit)}` }))} /></div>
           </section>
 
           <section className="mt-12 grid gap-10 lg:grid-cols-2">
             <div>
               <h2 className="caption text-onyx">Best sellers</h2>
               <table className="mt-3 w-full text-sm">
-                <thead><tr className="hairline caption border-b text-left"><th className="py-2 font-medium">Product</th><th className="py-2 text-right font-medium">Sold</th><th className="py-2 text-right font-medium">Revenue</th></tr></thead>
+                <thead><tr className="hairline caption border-b text-left"><th className="py-2 font-medium">Product</th><th className="py-2 text-right font-medium">Sold</th><th className="py-2 text-right font-medium">Revenue</th><th className="py-2 text-right font-medium">Profit</th></tr></thead>
                 <tbody className="divide-y divide-stone">
-                  {data.bestSellers.length === 0 && <tr><td colSpan={3} className="py-6 text-center text-espresso">No sales in this period.</td></tr>}
+                  {data.bestSellers.length === 0 && <tr><td colSpan={4} className="py-6 text-center text-espresso">No sales in this period.</td></tr>}
                   {data.bestSellers.map((b, i) => (
-                    <tr key={b.name}><td className="py-2.5"><span className="mr-2 text-espresso tabular-nums">{i + 1}.</span>{b.name}</td><td className="py-2.5 text-right font-bold tabular-nums">{b.quantity}</td><td className="py-2.5 text-right tabular-nums">{inr(b.revenue)}</td></tr>
+                    <tr key={b.name}><td className="py-2.5"><span className="mr-2 text-espresso tabular-nums">{i + 1}.</span>{b.name}</td><td className="py-2.5 text-right font-bold tabular-nums">{b.quantity}</td><td className="py-2.5 text-right tabular-nums">{inr(b.revenue)}</td><td className="py-2.5 text-right tabular-nums">{b.profit == null ? '–' : inr(b.profit)}</td></tr>
                   ))}
                 </tbody>
               </table>
@@ -92,10 +95,10 @@ export default function Analytics() {
             <h2 className="caption text-onyx">Sales history</h2>
             <div className="mt-3 max-h-96 overflow-y-auto">
               <table className="w-full text-sm">
-                <thead className="sticky top-0 bg-parchment"><tr className="hairline caption border-b text-left"><th className="py-2 font-medium">Date</th><th className="py-2 text-right font-medium">Orders</th><th className="py-2 text-right font-medium">Revenue</th></tr></thead>
+                <thead className="sticky top-0 bg-parchment"><tr className="hairline caption border-b text-left"><th className="py-2 font-medium">Date</th><th className="py-2 text-right font-medium">Orders</th><th className="py-2 text-right font-medium">Revenue</th><th className="py-2 text-right font-medium">Profit</th></tr></thead>
                 <tbody className="divide-y divide-stone">
                   {[...data.daily].reverse().map((d) => (
-                    <tr key={d.date} className={d.orders ? '' : 'text-espresso'}><td className="py-2">{shortDate(d.date)}</td><td className="py-2 text-right tabular-nums">{d.orders}</td><td className="py-2 text-right tabular-nums">{inr(d.revenue)}</td></tr>
+                    <tr key={d.date} className={d.orders ? '' : 'text-espresso'}><td className="py-2">{shortDate(d.date)}</td><td className="py-2 text-right tabular-nums">{d.orders}</td><td className="py-2 text-right tabular-nums">{inr(d.revenue)}</td><td className="py-2 text-right tabular-nums">{inr(d.profit)}</td></tr>
                   ))}
                 </tbody>
               </table>

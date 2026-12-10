@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { dateTime, rpc } from '../lib'
+import { dateTime, inr, rpc } from '../lib'
 import { Icon, Notice, Spinner } from '../ui'
 import { useLiveVersion } from './AdminApp'
+import { Stat } from './Dashboard'
 import type { AdminProduct } from './Products'
 
 type Txn = { id: string; transactionType: 'RESTOCK' | 'ADJUSTMENT'; quantity: number; previousStock: number; newStock: number; note: string | null; createdAt: string; product: { name: string } }
@@ -62,8 +63,31 @@ export default function StockList() {
     }
   }
 
+  const all = products ?? []
+  const units = all.reduce((n, p) => n + p.stock, 0)
+  const atCost = all.reduce((n, p) => n + p.stock * (p.cost ?? 0), 0)
+  const atPrice = all.reduce((n, p) => n + p.stock * p.price, 0)
+  const noCost = all.filter((p) => p.stock > 0 && p.cost == null)
+  const rupees = (n: number) => inr(Math.round(n))
+
   return (
     <section className="mt-10">
+      {products && (
+        <div className="mb-8">
+          <h2 className="caption text-onyx">Total inventory</h2>
+          <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+            <Stat label="Items in stock" value={units} />
+            <Stat label="Value at cost" value={rupees(atCost)} />
+            <Stat label="Value at selling price" value={rupees(atPrice)} />
+            <Stat label="Profit if all sold" value={noCost.length ? '–' : rupees(atPrice - atCost)} />
+          </div>
+          {noCost.length > 0 && (
+            <p className="mt-2 text-sm text-espresso">
+              {noCost.length} {noCost.length === 1 ? 'product in stock has' : 'products in stock have'} no cost price yet ({noCost.slice(0, 3).map((p) => p.name).join(', ')}{noCost.length > 3 ? '…' : ''}), so the value at cost is too low. Add it under Products → Edit.
+            </p>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="no-scrollbar flex gap-2 overflow-x-auto">
           {[['all', 'All'], ['low', 'Low'], ['out', 'Out of stock']].map(([key, label]) => (
@@ -103,7 +127,7 @@ export default function StockList() {
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-bold">{p.name}</p>
                       <p className="text-xs text-espresso">
-                        ₹{p.price}{!p.isActive && ' · hidden'}
+                        ₹{p.price}{p.cost != null && ` · cost ₹${p.cost}`}{!p.isActive && ' · hidden'}
                         {p.stock === 0 ? <b className="text-danger"> · out of stock</b> : p.lowStock && <b className="text-onyx"> · low (alert at {p.threshold})</b>}
                       </p>
                     </div>

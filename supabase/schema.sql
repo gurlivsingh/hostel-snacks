@@ -39,6 +39,12 @@ create table public."Product" (
 );
 create index on public."Product" ("categoryId");
 
+-- What one item costs the owner (₹, paise allowed). Its own table because customers can read "Product".
+create table public."ProductCost" (
+  "productId" text primary key references public."Product" (id) on delete cascade,
+  cost numeric(10,2) not null check (cost between 0 and 100000)
+);
+
 create table public."Order" (
   id text primary key default gen_random_uuid()::text,
   "orderNumber" text not null unique,
@@ -71,6 +77,7 @@ create table public."OrderItem" (
   "productId" text not null references public."Product" (id),
   "productNameSnapshot" text not null,
   "unitPriceSnapshot" int not null,
+  "unitCostSnapshot" numeric(10,2), -- owner's cost when sold; null = no cost entered then
   quantity int not null check (quantity > 0),
   subtotal int not null
 );
@@ -270,8 +277,9 @@ begin
     end;
   end loop;
 
-  insert into public."OrderItem" ("orderId", "productId", "productNameSnapshot", "unitPriceSnapshot", quantity, subtotal)
-  select o.id, p.id, p.name, p.price, l.qty, p.price * l.qty from public.cart_lines(p_items) l join public."Product" p on p.id = l.pid;
+  insert into public."OrderItem" ("orderId", "productId", "productNameSnapshot", "unitPriceSnapshot", "unitCostSnapshot", quantity, subtotal)
+  select o.id, p.id, p.name, p.price, c.cost, l.qty, p.price * l.qty
+  from public.cart_lines(p_items) l join public."Product" p on p.id = l.pid left join public."ProductCost" c on c."productId" = p.id;
 
   return jsonb_build_object('order', public.public_order(o), 'phone', v_phone);
 end $$;
@@ -416,6 +424,7 @@ begin
   return (
     select coalesce(jsonb_agg(to_jsonb(p) || jsonb_build_object(
         'category', jsonb_build_object('name', c.name),
+        'cost', (select pc.cost from public."ProductCost" pc where pc."productId" = p.id),
         '_count', jsonb_build_object('orderItems', (select count(*) from public."OrderItem" i where i."productId" = p.id)),
         'threshold', coalesce(p."lowStockThreshold", s."lowStockThreshold"),
         'lowStock', p.stock > 0 and p.stock <= coalesce(p."lowStockThreshold", s."lowStockThreshold"))
@@ -476,10 +485,12 @@ declare
   v_stock int := public.j_int(p, 'stock', 0, 100000, 'Stock');
   v_expected int := public.j_int(p, 'expectedStock', -1000000, 1000000, 'Expected stock');
   v_category text := p ->> 'categoryId';
+  v_cost text := nullif(trim(p ->> 'cost'), ''); -- key missing = leave cost as it is; empty/null = remove it
   v_id text := p_id;
 begin
   perform public.require_admin();
   if v_name = '' then raise exception 'Name is required'; end if;
+  if v_cost !~ '^([0-9]{1,5}(\.[0-9]{1,2})?|100000)$' then raise exception 'Cost price must be a number like 25 or 25.50'; end if;
   if v_price is null then raise exception 'Price is required'; end if;
   if v_image <> '' and v_image !~ '^https://' then raise exception 'Image links must start with https://'; end if;
   if not exists (select 1 from public."Category" where id = v_category) then raise exception 'Choose a valid category.'; end if;
@@ -502,6 +513,11 @@ begin
     if not found then raise exception 'Product not found.'; end if;
     if v_stock is not null and v_expected is not null and v_stock <> v_expected then
       perform public.apply_stock_changes(jsonb_build_array(jsonb_build_object('productId', v_id, 'type', 'ADJUSTMENT', 'set', v_stock, 'expected', v_expected)), 'Edited in product form');
+    end if;
+  end if;
+  if p ? 'cost' then
+    if v_cost is null then delete from public."ProductCost" where "productId" = v_id;
+    else insert into public."ProductCost" values (v_id, v_cost::numeric) on conflict ("productId") do update set cost = excluded.cost;
     end if;
   end if;
   return (select to_jsonb(x) from public."Product" x where id = v_id);
@@ -632,16 +648,26 @@ begin
   if exists (select 1 from jsonb_array_elements(p_items) e
              where jsonb_typeof(e -> 'productId') is distinct from 'string' or length(e ->> 'productId') > 40
                 or jsonb_typeof(e -> 'quantity') is distinct from 'number' or (e ->> 'quantity') !~ '^([1-9]|[1-4][0-9]|50)$')
-     or exists (select 1 from public.cart_lines(p_items) l left join public."Product" p on p.id = l.pid where p.id is null) then
+     or (select count(distinct e ->> 'productId') from jsonb_array_elements(p_items) e) <> jsonb_array_length(p_items)
+     or exists (select 1 from jsonb_array_elements(p_items) e left join public."Product" p on p.id = e ->> 'productId' where p.id is null) then
     raise exception 'One of the items cannot be recorded. Please refresh the page and try again.';
+  end if;
+  -- Each item may carry its own selling price (whole ₹, 0 = given free); otherwise the menu price is used.
+  if exists (select 1 from jsonb_array_elements(p_items) e
+             where coalesce(jsonb_typeof(e -> 'price'), 'null') <> 'null' and (e ->> 'price') !~ '^([0-9]{1,5}|100000)$') then
+    raise exception 'Prices must be whole rupees between 0 and 100000';
   end if;
 
   insert into public."Order" ("orderNumber", "customerName", "customerPhone", "totalAmount", "orderStatus", source, "paidAt", "acceptedAt", "completedAt")
-  values (lpad(nextval('public.order_number_seq')::text, 3, '0'), v_name, v_phone,
-          (select sum(p.price * l.qty) from public.cart_lines(p_items) l join public."Product" p on p.id = l.pid), 'COMPLETED', 'OFFLINE', now(), now(), now())
+  values (lpad(nextval('public.order_number_seq')::text, 3, '0'), v_name, v_phone, 0, 'COMPLETED', 'OFFLINE', now(), now(), now())
   returning * into o;
-  insert into public."OrderItem" ("orderId", "productId", "productNameSnapshot", "unitPriceSnapshot", quantity, subtotal)
-  select o.id, p.id, p.name, p.price, l.qty, p.price * l.qty from public.cart_lines(p_items) l join public."Product" p on p.id = l.pid;
+  insert into public."OrderItem" ("orderId", "productId", "productNameSnapshot", "unitPriceSnapshot", "unitCostSnapshot", quantity, subtotal)
+  select o.id, p.id, p.name, x.price, c.cost, x.qty, x.price * x.qty
+  from jsonb_array_elements(p_items) e
+  join public."Product" p on p.id = e ->> 'productId'
+  left join public."ProductCost" c on c."productId" = p.id
+  cross join lateral (select coalesce((e ->> 'price')::int, p.price) price, (e ->> 'quantity')::int qty) x;
+  update public."Order" set "totalAmount" = (select sum(subtotal) from public."OrderItem" where "orderId" = o.id) where id = o.id returning * into o;
   return public.admin_order_json(o);
 end $$;
 
@@ -660,23 +686,27 @@ begin
       select * from public."Order" where "acceptedAt" is not null and "orderStatus" <> 'CANCELLED'
     ), in_range as (
       select * from paid where "acceptedAt" >= public.ist_start(v_from) and "acceptedAt" < public.ist_start(v_to + 1)
-    ), items as (
-      select i.*, p.name as product_name, c.name as category_name
+    ), items as ( -- cost: the one saved at sale time, else today's cost price (so older sales get a profit once costs are entered)
+      select i.*, p.name as product_name, c.name as category_name, o."acceptedAt",
+        i.subtotal - coalesce(i."unitCostSnapshot", pc.cost) * i.quantity as profit
       from public."OrderItem" i join in_range o on o.id = i."orderId"
       join public."Product" p on p.id = i."productId" join public."Category" c on c.id = p."categoryId"
+      left join public."ProductCost" pc on pc."productId" = i."productId"
     )
     select jsonb_build_object(
       'today', (select jsonb_build_object('revenue', coalesce(sum("totalAmount"), 0), 'orders', count(*)) from paid where "acceptedAt" >= public.ist_start(v_today)),
       'week', (select jsonb_build_object('revenue', coalesce(sum("totalAmount"), 0), 'orders', count(*)) from paid where "acceptedAt" >= public.ist_start(v_today - 6)),
       'month', (select jsonb_build_object('revenue', coalesce(sum("totalAmount"), 0), 'orders', count(*)) from paid where "acceptedAt" >= public.ist_start(date_trunc('month', v_today)::date)),
       'allTimeOrders', (select count(*) from paid),
-      'range', (select jsonb_build_object('from', v_from, 'to', v_to, 'revenue', coalesce(sum("totalAmount"), 0), 'orders', count(*)) from in_range),
+      'range', (select jsonb_build_object('from', v_from, 'to', v_to, 'revenue', coalesce(sum("totalAmount"), 0), 'orders', count(*)) from in_range)
+               || (select jsonb_build_object('profit', round(coalesce(sum(profit), 0)), 'noCostRevenue', coalesce(sum(subtotal) filter (where profit is null), 0)) from items),
       'daily', (select jsonb_agg(jsonb_build_object('date', to_char(d, 'YYYY-MM-DD'),
                   'revenue', (select coalesce(sum("totalAmount"), 0) from in_range where ("acceptedAt" at time zone 'Asia/Kolkata')::date = d::date),
-                  'orders', (select count(*) from in_range where ("acceptedAt" at time zone 'Asia/Kolkata')::date = d::date)) order by d)
+                  'orders', (select count(*) from in_range where ("acceptedAt" at time zone 'Asia/Kolkata')::date = d::date),
+                  'profit', (select round(coalesce(sum(profit), 0)) from items where ("acceptedAt" at time zone 'Asia/Kolkata')::date = d::date)) order by d)
                 from generate_series(v_from, v_to, interval '1 day') d),
       'bestSellers', (select coalesce(jsonb_agg(b order by (b ->> 'quantity')::int desc, (b ->> 'revenue')::int desc), '[]') from (
-                  select jsonb_build_object('name', min(product_name), 'quantity', sum(quantity), 'revenue', sum(subtotal)) b
+                  select jsonb_build_object('name', min(product_name), 'quantity', sum(quantity), 'revenue', sum(subtotal), 'profit', round(sum(profit))) b
                   from items group by "productId" order by sum(quantity) desc, sum(subtotal) desc limit 10) x),
       'byCategory', (select coalesce(jsonb_agg(jsonb_build_object('name', category_name, 'revenue', revenue) order by revenue desc), '[]')
                 from (select category_name, sum(subtotal) revenue from items group by category_name) x)));
@@ -752,6 +782,7 @@ end $$;
 alter table public.admins enable row level security;
 alter table public."Category" enable row level security;
 alter table public."Product" enable row level security;
+alter table public."ProductCost" enable row level security;
 alter table public."Order" enable row level security;
 alter table public."OrderItem" enable row level security;
 alter table public."InventoryTransaction" enable row level security;

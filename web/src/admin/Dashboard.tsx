@@ -6,7 +6,7 @@ import { PageTitle, useLiveVersion } from './AdminApp'
 import StockList from './Inventory'
 
 type HomeData = {
-  isOpen: boolean; ordersToday: number; revenueToday: number; toConfirm: number; toPack: number; ready: number
+  ordersToday: number; revenueToday: number; toConfirm: number; toPack: number; ready: number
   setup: { roomNumber: boolean; upiId: boolean; stockEntered: boolean }
 }
 
@@ -47,26 +47,13 @@ export function Stat({ label, value, to, tone }: { label: string; value: string 
   return to ? <Link to={to} className={`${cls} hover:bg-ivory`}>{body}</Link> : <div className={cls}>{body}</div>
 }
 
-/** Admin home: open/pause switch, payments waiting to be checked, today's numbers, then the stock portal. */
+/** Admin home: orders waiting to be accepted, today's numbers, then the stock portal. */
 export default function Dashboard() {
   const live = useLiveVersion()
   const [data, setData] = useState<HomeData>()
   const [error, setError] = useState('')
-  const [toggling, setToggling] = useState(false)
   const refresh = useCallback(() => rpc<HomeData>('admin_dashboard').then(setData, (e: Error) => setError(e.message)), [])
   useEffect(() => { refresh() }, [refresh, live])
-
-  async function toggleStore() {
-    setToggling(true)
-    setError('')
-    try {
-      await rpc('admin_set_open', { p_is_open: !data!.isOpen })
-      await refresh()
-    } catch (e) {
-      setError((e as Error).message)
-    }
-    setToggling(false)
-  }
 
   if (!data) return error ? <Notice tone="error">{error}</Notice> : <Spinner />
   const missing = Object.entries({
@@ -79,18 +66,6 @@ export default function Dashboard() {
     <div className="animate-rise">
       <PageTitle title="Stock" />
 
-      <section className={`flex flex-wrap items-center justify-between gap-4 p-5 ${data.isOpen ? 'bg-onyx text-parchment' : 'hairline border bg-ivory'}`}>
-        <div>
-          <p className="flex items-center gap-2 text-lg font-bold uppercase">
-            <span className={`h-2.5 w-2.5 rounded-full ${data.isOpen ? 'animate-pulse-dot bg-saffron' : 'bg-walnut'}`} />
-            Store is {data.isOpen ? 'open' : 'closed'}
-          </p>
-          <p className={`text-sm ${data.isOpen ? 'text-parchment/75' : 'text-espresso'}`}>{data.isOpen ? 'Customers can place orders.' : 'Customers can browse, but cannot order.'}</p>
-        </div>
-        <button type="button" onClick={toggleStore} disabled={toggling} className={`btn ${data.isOpen ? 'btn-light' : 'btn-solid'}`}>
-          <Icon name="power" size={18} /> {data.isOpen ? 'Pause orders' : 'Open store'}
-        </button>
-      </section>
       {error && <Notice tone="error" className="mt-4">{error}</Notice>}
 
       {data.toConfirm > 0 && (

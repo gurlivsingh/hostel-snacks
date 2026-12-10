@@ -189,6 +189,37 @@ test('owner records an offline sale: counted in sales at once, stock untouched',
   assert.equal((await product('Munch')).stock, lays.stock)
 })
 
+test('cost prices: owner only, custom offline prices, profit in analytics', async () => {
+  const munch = await product('Munch')
+  const save = (extra) => owner('admin_save_product', munch.id, { name: munch.name, price: munch.price, categoryId: munch.categoryId, isActive: true, ...extra })
+  await rejects(save({ cost: 'abc' }), /Cost price must be a number/)
+  await rejects(save({ cost: 25.555 }), /Cost price must be a number/)
+  await save({ cost: 6.5 })
+  assert.equal((await owner('admin_products')).find((p) => p.id === munch.id).cost, 6.5)
+  await save({}) // no cost key: cost kept
+  assert.equal((await owner('admin_products')).find((p) => p.id === munch.id).cost, 6.5)
+  await rejects(as('anon', 'select * from "ProductCost"'), /permission denied/)
+  await rejects(as('authenticated', 'select * from "ProductCost"', [], STRANGER), /permission denied/)
+  assert.equal('cost' in (await as('anon', 'select * from "Product" limit 1'))[0], false)
+
+  const before = (await owner('admin_analytics', null, null)).range
+  await rejects(owner('admin_record_sale', '', '', JSON.stringify([{ productId: munch.id, quantity: 1 }, { productId: munch.id, quantity: 2 }])), /cannot be recorded/)
+  await rejects(owner('admin_record_sale', '', '', JSON.stringify([{ productId: munch.id, quantity: 1, price: 2.5 }])), /whole rupees/)
+  await rejects(owner('admin_record_sale', '', '', JSON.stringify([{ productId: munch.id, quantity: 1, price: -1 }])), /whole rupees/)
+  const sale = await owner('admin_record_sale', 'Friend', '', JSON.stringify([{ productId: munch.id, quantity: 3, price: 8 }]))
+  assert.equal(sale.totalAmount, 24)
+  assert.equal(sale.items[0].unitPriceSnapshot, 8)
+  assert.equal(Number(sale.items[0].unitCostSnapshot), 6.5)
+  const after = (await owner('admin_analytics', null, null)).range
+  assert.equal(after.revenue, before.revenue + 24)
+  assert.equal(after.profit, Math.round(before.profit + 24 - 3 * 6.5))
+  assert.equal(after.noCostRevenue, before.noCostRevenue)
+  assert.equal((await owner('admin_analytics', null, null)).bestSellers.find((b) => b.name === 'Munch').profit !== null, true)
+
+  await save({ cost: '' }) // empty: cost removed
+  assert.equal((await owner('admin_products')).find((p) => p.id === munch.id).cost, null)
+})
+
 test('stock is changed only by the owner, with history and stale-edit protection', async () => {
   const munch = await product('Munch') // 4
   await owner('admin_adjust_stock', JSON.stringify([{ productId: munch.id, type: 'RESTOCK', delta: 6 }]), '−1 damaged packet (₹10)')

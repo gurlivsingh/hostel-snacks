@@ -4,7 +4,7 @@ import { Field, Icon, Notice, ProductImage, Spinner } from '../ui'
 import { PageTitle } from './AdminApp'
 
 export type AdminProduct = {
-  id: string; name: string; description: string; price: number; mrp: number | null; stock: number
+  id: string; name: string; description: string; price: number; mrp: number | null; stock: number; cost: number | null
   lowStockThreshold: number | null; threshold: number; lowStock: boolean; imageUrl: string | null; isActive: boolean; isFeatured: boolean
   categoryId: string; category: { name: string }; _count: { orderItems: number }
 }
@@ -71,7 +71,7 @@ export default function Products() {
               <div className="min-w-0 flex-1">
                 <p className="truncate font-bold">{p.name}</p>
                 <p className="text-sm text-espresso">
-                  {p.category.name} · {inr(p.price)}{p.mrp ? ` (MRP ${inr(p.mrp)})` : ''} · Stock <b className={p.stock === 0 ? 'text-danger' : 'text-onyx'}>{p.stock}</b>
+                  {p.category.name} · {inr(p.price)}{p.mrp ? ` (MRP ${inr(p.mrp)})` : ''}{p.cost != null ? ` · cost ${inr(p.cost)}` : ''} · Stock <b className={p.stock === 0 ? 'text-danger' : 'text-onyx'}>{p.stock}</b>
                 </p>
                 <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] font-bold uppercase">
                   {!p.isActive && <span className="border border-espresso px-1.5">Hidden</span>}
@@ -182,6 +182,7 @@ function ProductForm({ product, categories, onClose, onSaved }: { product: Admin
     categoryId: product?.categoryId ?? categories[0]?.id ?? '',
     price: String(product?.price ?? ''),
     mrp: product?.mrp == null ? '' : String(product.mrp),
+    cost: product?.cost == null ? '' : String(product.cost),
     stock: String(product?.stock ?? 0),
     lowStockThreshold: product?.lowStockThreshold == null ? '' : String(product.lowStockThreshold),
     imageUrl: product?.imageUrl ?? '',
@@ -198,7 +199,7 @@ function ProductForm({ product, categories, onClose, onSaved }: { product: Admin
     setError('')
     const body = {
       name: form.name, description: form.description, categoryId: form.categoryId, imageUrl: form.imageUrl.trim(),
-      price: Number(form.price), mrp: numberOrNull(form.mrp), lowStockThreshold: numberOrNull(form.lowStockThreshold),
+      price: Number(form.price), mrp: numberOrNull(form.mrp), cost: form.cost.trim(), lowStockThreshold: numberOrNull(form.lowStockThreshold),
       isActive: form.isActive, isFeatured: form.isFeatured, stock: Number(form.stock),
       ...(product ? { expectedStock: product.stock } : {}),
     }
@@ -226,6 +227,12 @@ function ProductForm({ product, categories, onClose, onSaved }: { product: Admin
         <div className="grid grid-cols-2 gap-3">
           <Field label="Selling price (₹)"><input className="input" type="number" min={1} step={1} inputMode="numeric" value={form.price} onChange={(e) => set('price', e.target.value)} required /></Field>
           <Field label="MRP (₹)" hint="Optional"><input className="input" type="number" min={1} step={1} inputMode="numeric" value={form.mrp} onChange={(e) => set('mrp', e.target.value)} /></Field>
+          <Field label="Cost price (₹ per item)" hint="What you paid. Only you see it; used for profit">
+            <input className="input" type="number" min={0} step={0.01} inputMode="decimal" value={form.cost} onChange={(e) => set('cost', e.target.value)} />
+          </Field>
+          <Field label="Profit per item">
+            <p className="flex h-12 items-center text-lg font-bold tabular-nums">{form.cost.trim() && form.price ? inr(Math.round((Number(form.price) - Number(form.cost)) * 100) / 100) : '–'}</p>
+          </Field>
           <Field label={product ? 'Stock on hand' : 'Opening stock'}>
             <input className="input" type="number" min={0} step={1} inputMode="numeric" value={form.stock} onChange={(e) => set('stock', e.target.value)} required />
           </Field>

@@ -20,7 +20,7 @@
   --radius-xs: 3px;
   --ease-soft: cubic-bezier(0.25, 0.46, 0.45, 0.94);
 
-  --animate-rise: rise 0.5s var(--ease-soft) both;
+  --animate-rise: rise 0.5s var(--ease-soft) backwards; /* not "both": a kept transform traps fixed drawers inside the page */
   --animate-fade: fade 0.4s ease both;
   --animate-bump: bump 0.4s var(--ease-soft);
   --animate-marquee: marquee 27s linear infinite;

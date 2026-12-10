@@ -75,6 +75,7 @@ export default function Orders() {
         <button type="button" className="btn btn-solid btn-sm" onClick={() => setRecording(true)}><Icon name="plus" size={16} /> Record offline sale</button>
         <button type="button" className="btn btn-sm" onClick={refresh}><Icon name="refresh" size={16} /> Refresh</button>
       </PageTitle>
+      <StoreSwitch live={live} />
 
       <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 lg:mx-0 lg:px-0">
         {TABS.map((t) => (
@@ -142,6 +143,44 @@ export default function Orders() {
       {recording && <RecordSale onClose={() => setRecording(false)} onSaved={() => { setRecording(false); refresh() }} />}
       {openId && <OrderDrawer key={openId} id={openId} initial={open} onClose={() => set({ open: null })} act={act} live={live} />}
     </div>
+  )
+}
+
+/** Open / pause the store. Paused = customers can browse but not order. */
+function StoreSwitch({ live }: { live: number }) {
+  const [isOpen, setIsOpen] = useState<boolean>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const refresh = useCallback(() => rpc<{ isOpen: boolean }>('admin_dashboard').then((d) => setIsOpen(d.isOpen), (e: Error) => setError(e.message)), [])
+  useEffect(() => { refresh() }, [refresh, live])
+
+  async function toggle() {
+    setBusy(true)
+    setError('')
+    try {
+      await rpc('admin_set_open', { p_is_open: !isOpen })
+      await refresh()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+    setBusy(false)
+  }
+
+  if (isOpen === undefined) return error ? <Notice tone="error" className="mb-6">{error}</Notice> : null
+  return (
+    <section className={`mb-6 flex flex-wrap items-center justify-between gap-4 p-5 ${isOpen ? 'bg-onyx text-parchment' : 'hairline border bg-ivory'}`}>
+      <div>
+        <p className="flex items-center gap-2 text-lg font-bold uppercase">
+          <span className={`h-2.5 w-2.5 rounded-full ${isOpen ? 'animate-pulse-dot bg-saffron' : 'bg-walnut'}`} />
+          Store is {isOpen ? 'open' : 'closed'}
+        </p>
+        <p className={`text-sm ${isOpen ? 'text-parchment/75' : 'text-espresso'}`}>{isOpen ? 'Customers can place orders.' : 'Customers can browse, but cannot order.'}</p>
+        {error && <p className="mt-1 text-sm text-danger">{error}</p>}
+      </div>
+      <button type="button" onClick={toggle} disabled={busy} className={`btn ${isOpen ? 'btn-light' : 'btn-solid'}`}>
+        <Icon name="power" size={18} /> {isOpen ? 'Pause orders' : 'Open store'}
+      </button>
+    </section>
   )
 }
 
@@ -259,6 +298,7 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
 function RecordSale({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const [products, setProducts] = useState<AdminProduct[]>()
   const [qty, setQty] = useState<Record<string, number>>({})
+  const [price, setPrice] = useState<Record<string, string>>({}) // custom selling price per product; blank = menu price
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [search, setSearch] = useState('')
@@ -267,14 +307,16 @@ function RecordSale({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
   useEffect(() => { rpc<AdminProduct[]>('admin_products').then(setProducts, (e: Error) => setError(e.message)) }, [])
 
   const lines = Object.entries(qty).filter(([, n]) => n > 0)
-  const total = lines.reduce((sum, [id, n]) => sum + (products?.find((p) => p.id === id)?.price ?? 0) * n, 0)
+  const unitPrice = (id: string) => (price[id]?.trim() ? Number(price[id]) : products?.find((p) => p.id === id)?.price ?? 0)
+  const total = lines.reduce((sum, [id, n]) => sum + unitPrice(id) * n, 0)
+  const badPrice = lines.some(([id]) => !Number.isInteger(unitPrice(id)) || unitPrice(id) < 0)
   const shown = products?.filter((p) => qty[p.id] || p.name.toLowerCase().includes(search.trim().toLowerCase()))
 
   async function save() {
     setBusy(true)
     setError('')
     try {
-      await rpc('admin_record_sale', { p_name: name, p_phone: phone, p_items: lines.map(([productId, quantity]) => ({ productId, quantity })) })
+      await rpc('admin_record_sale', { p_name: name, p_phone: phone, p_items: lines.map(([productId, quantity]) => ({ productId, quantity, price: unitPrice(productId) })) })
       onSaved()
     } catch (e) {
       setError((e as Error).message)
@@ -289,7 +331,7 @@ function RecordSale({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
         <div className="space-y-3 p-6 pb-3">
           <button type="button" onClick={onClose} className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center" aria-label="Close"><Icon name="x" /></button>
           <h2 className="display text-4xl tracking-normal">Offline sale</h2>
-          <p className="text-sm text-espresso">For things sold outside the website. It is counted in sales straight away. Stock is not changed, the same as website orders.</p>
+          <p className="text-sm text-espresso">For things sold outside the website. It is counted in sales straight away. Change the ₹ box if you sold it for a different price. Stock is not changed, the same as website orders.</p>
           <div className="grid gap-3 sm:grid-cols-2">
             <input className="input" placeholder="Customer name (optional)" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
             <input className="input" placeholder="Phone (optional)" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={16} />
@@ -298,17 +340,24 @@ function RecordSale({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
         </div>
         <ul className="flex-1 space-y-2 overflow-y-auto px-6">
           {!shown ? <Spinner /> : shown.map((p) => (
-            <li key={p.id} className="hairline flex items-center justify-between gap-3 border-b py-2">
+            <li key={p.id} className="hairline flex flex-wrap items-center justify-between gap-3 border-b py-2">
               <span className="min-w-0 text-sm">{p.name} <span className="text-espresso">{inr(p.price)}</span></span>
-              {qty[p.id]
-                ? <div className="w-32 shrink-0"><Stepper value={qty[p.id]} max={50} onChange={(n) => setQty({ ...qty, [p.id]: n })} label={p.name} /></div>
-                : <button type="button" className="btn btn-sm shrink-0" onClick={() => setQty({ ...qty, [p.id]: 1 })}><Icon name="plus" size={16} /> Add</button>}
+              {qty[p.id] ? (
+                <div className="flex shrink-0 items-center gap-2">
+                  <label className="flex items-center gap-1 text-sm">
+                    <span className="text-espresso">₹</span>
+                    <input className="input h-10 w-20 px-2 text-right" type="number" min={0} step={1} inputMode="numeric" aria-label={`Price for ${p.name}`}
+                      value={price[p.id] ?? String(p.price)} onChange={(e) => setPrice({ ...price, [p.id]: e.target.value })} />
+                  </label>
+                  <div className="w-32"><Stepper value={qty[p.id]} max={50} onChange={(n) => setQty({ ...qty, [p.id]: n })} label={p.name} /></div>
+                </div>
+              ) : <button type="button" className="btn btn-sm shrink-0" onClick={() => setQty({ ...qty, [p.id]: 1 })}><Icon name="plus" size={16} /> Add</button>}
             </li>
           ))}
         </ul>
         <div className="hairline space-y-3 border-t p-6">
           {error && <Notice tone="error">{error}</Notice>}
-          <button type="button" className="btn btn-solid w-full" disabled={busy || lines.length === 0} onClick={save}>
+          <button type="button" className="btn btn-solid w-full" disabled={busy || lines.length === 0 || badPrice} onClick={save}>
             {busy ? 'Saving…' : `Record sale · ${inr(total)}`}
           </button>
         </div>
