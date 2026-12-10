@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { rpc } from '../lib'
+import { rpc, supabase } from '../lib'
 import { Field, Icon, Notice, Spinner } from '../ui'
 import { PageTitle } from './AdminApp'
 import { ImageInput } from './Products'
@@ -57,7 +57,8 @@ export default function Settings() {
   }
 
   return (
-    <form onSubmit={submit} className="max-w-2xl animate-rise space-y-8">
+    <div className="max-w-2xl animate-rise">
+    <form onSubmit={submit} className="space-y-8">
       <PageTitle title="Settings" />
 
       <section className="space-y-4">
@@ -156,6 +157,58 @@ export default function Settings() {
       {error && <Notice tone="error">{error}</Notice>}
       {saved && <Notice tone="ok">Saved. Customers see the changes right away.</Notice>}
       <button className="btn btn-solid w-full sm:w-auto" disabled={busy}>{busy ? 'Saving…' : 'Save settings'}</button>
+    </form>
+    <ChangePassword />
+    </div>
+  )
+}
+
+/** The owner's sign-in password. Asks for the current one first, so an unlocked phone or laptop can't be used to take over the account. */
+function ChangePassword() {
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [again, setAgain] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [done, setDone] = useState(false)
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    setError('')
+    setDone(false)
+    if (next.length < 8) return setError('The new password needs at least 8 characters.')
+    if (next !== again) return setError('The two new passwords are not the same.')
+    if (next === current) return setError('The new password is the same as the current one.')
+    setBusy(true)
+    try {
+      const { data } = await supabase.auth.getUser()
+      const email = data.user?.email
+      if (!email) throw new Error('You are signed out. Sign in again, then try once more.')
+      const check = await supabase.auth.signInWithPassword({ email, password: current })
+      if (check.error) throw new Error(check.error.code === 'invalid_credentials' ? 'The current password is wrong.' : check.error.message)
+      const { error: updateError } = await supabase.auth.updateUser({ password: next })
+      if (updateError) throw new Error(updateError.code === 'weak_password' ? 'That password is too weak. Try a longer one.' : updateError.message)
+      setCurrent('')
+      setNext('')
+      setAgain('')
+      setDone(true)
+    } catch (err) {
+      setError((err as Error).message)
+    }
+    setBusy(false)
+  }
+
+  return (
+    <form onSubmit={submit} className="hairline mt-12 space-y-4 border-t pt-8">
+      <h2 className="caption text-onyx">Change password</h2>
+      <Field label="Current password"><input className="input" type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required /></Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="New password" hint="At least 8 characters."><input className="input" type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" minLength={8} required /></Field>
+        <Field label="New password again"><input className="input" type="password" value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" required /></Field>
+      </div>
+      {error && <Notice tone="error">{error}</Notice>}
+      {done && <Notice tone="ok">Password changed. Use the new one next time you sign in.</Notice>}
+      <button className="btn w-full sm:w-auto" disabled={busy}>{busy ? 'Changing…' : 'Change password'}</button>
     </form>
   )
 }
