@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { api, inr } from '../lib'
+import { inr, rpc, supabase } from '../lib'
 import { Field, Icon, Notice, ProductImage, Spinner } from '../ui'
 import { PageTitle } from './AdminApp'
 
@@ -19,7 +19,7 @@ export default function Products() {
   const [error, setError] = useState('')
   const refresh = useCallback(async () => {
     try {
-      const [p, c] = await Promise.all([api<AdminProduct[]>('/api/admin/products'), api<AdminCategory[]>('/api/admin/categories')])
+      const [p, c] = await Promise.all([rpc<AdminProduct[]>('admin_products'), rpc<AdminCategory[]>('admin_categories')])
       setProducts(p)
       setCategories(c)
     } catch (e) {
@@ -32,7 +32,7 @@ export default function Products() {
     if (!confirm(`Delete "${p.name}" permanently?`)) return
     setError('')
     try {
-      await api(`/api/admin/products/${p.id}`, { method: 'DELETE' })
+      await rpc('admin_delete_product', { p_id: p.id })
       await refresh()
     } catch (e) {
       setError((e as Error).message)
@@ -94,10 +94,10 @@ export default function Products() {
 function CategoryManager({ categories, onChange }: { categories: AdminCategory[]; onChange: () => void }) {
   const [name, setName] = useState('')
   const [error, setError] = useState('')
-  const call = async (path: string, method: string, body?: unknown) => {
+  const call = async (fn: string, args: Record<string, unknown>) => {
     setError('')
     try {
-      await api(path, { method, body })
+      await rpc(fn, args)
       onChange()
       return true
     } catch (e) {
@@ -111,13 +111,13 @@ function CategoryManager({ categories, onChange }: { categories: AdminCategory[]
       <div className="space-y-2 px-4 pb-4">
         {categories.map((c, i) => (
           <div key={c.id} className="flex items-center gap-2">
-            <input className="input" defaultValue={c.name} aria-label="Category name" onBlur={(e) => e.target.value.trim() !== c.name && call(`/api/admin/categories/${c.id}`, 'PUT', { name: e.target.value, sortOrder: c.sortOrder })} />
-            <button type="button" className="btn btn-sm" disabled={i === 0} aria-label={`Move ${c.name} up`} onClick={async () => { const above = categories[i - 1]; if (await call(`/api/admin/categories/${above.id}`, 'PUT', { name: above.name, sortOrder: i })) await call(`/api/admin/categories/${c.id}`, 'PUT', { name: c.name, sortOrder: i - 1 }) }}>↑</button>
+            <input className="input" defaultValue={c.name} aria-label="Category name" onBlur={(e) => e.target.value.trim() !== c.name && call('admin_save_category', { p_id: c.id, p_name: e.target.value, p_sort_order: c.sortOrder })} />
+            <button type="button" className="btn btn-sm" disabled={i === 0} aria-label={`Move ${c.name} up`} onClick={async () => { const above = categories[i - 1]; if (await call('admin_save_category', { p_id: above.id, p_name: above.name, p_sort_order: i })) await call('admin_save_category', { p_id: c.id, p_name: c.name, p_sort_order: i - 1 }) }}>↑</button>
             <span className="w-16 text-center text-xs text-espresso">{c._count.products} items</span>
-            <button type="button" className="btn btn-sm" aria-label={`Delete ${c.name}`} onClick={() => confirm(`Delete category "${c.name}"?`) && call(`/api/admin/categories/${c.id}`, 'DELETE')}><Icon name="trash" size={16} /></button>
+            <button type="button" className="btn btn-sm" aria-label={`Delete ${c.name}`} onClick={() => confirm(`Delete category "${c.name}"?`) && call('admin_delete_category', { p_id: c.id })}><Icon name="trash" size={16} /></button>
           </div>
         ))}
-        <form className="flex gap-2 pt-2" onSubmit={async (e) => { e.preventDefault(); if (await call('/api/admin/categories', 'POST', { name, sortOrder: categories.length })) setName('') }}>
+        <form className="flex gap-2 pt-2" onSubmit={async (e) => { e.preventDefault(); if (await call('admin_save_category', { p_id: null, p_name: name, p_sort_order: categories.length })) setName('') }}>
           <input className="input" placeholder="New category name" value={name} onChange={(e) => setName(e.target.value)} />
           <button className="btn btn-solid" disabled={!name.trim()}>Add</button>
         </form>
@@ -127,24 +127,33 @@ function CategoryManager({ categories, onChange }: { categories: AdminCategory[]
   )
 }
 
-const readAsDataUrl = (file: File) =>
-  new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(reader.result as string)
-    reader.onerror = () => reject(new Error('Could not read that file.'))
-    reader.readAsDataURL(file)
-  })
+/** Shrinks a photo to at most 1000px in the browser, so phone photos stay small and the menu loads fast. */
+async function shrink(file: File) {
+  const img = await createImageBitmap(file).catch(() => { throw new Error('Could not read that image. Try a JPG or PNG.') })
+  const scale = Math.min(1, 1000 / Math.max(img.width, img.height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(img.width * scale)
+  canvas.height = Math.round(img.height * scale)
+  canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height)
+  // WebP where the browser can make it; Safari falls back to PNG.
+  return new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not read that image.'))), 'image/webp', 0.85))
+}
 
 export function ImageInput({ value, onChange }: { value: string; onChange: (url: string) => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function upload(file?: File) {
     if (!file) return
-    if (file.size > 5 * 1024 * 1024) return setError('Image is too large (max 5 MB).')
+    if (file.size > 25 * 1024 * 1024) return setError('Image is too large (max 25 MB).')
     setBusy(true)
     setError('')
     try {
-      onChange((await api<{ url: string }>('/api/admin/upload', { body: { dataUrl: await readAsDataUrl(file) } })).url)
+      const blob = await shrink(file)
+      const path = `${crypto.randomUUID()}.${blob.type.split('/')[1]}`
+      const bucket = supabase.storage.from('product-images')
+      const { error: uploadError } = await bucket.upload(path, blob, { contentType: blob.type })
+      if (uploadError) throw new Error(`Upload failed: ${uploadError.message}`)
+      onChange(bucket.getPublicUrl(path).data.publicUrl)
     } catch (e) {
       setError((e as Error).message)
     }
@@ -194,7 +203,7 @@ function ProductForm({ product, categories, onClose, onSaved }: { product: Admin
       ...(product ? { expectedStock: product.stock } : {}),
     }
     try {
-      await api(product ? `/api/admin/products/${product.id}` : '/api/admin/products', { method: product ? 'PUT' : 'POST', body })
+      await rpc('admin_save_product', { p_id: product?.id ?? null, p: body })
       onSaved()
     } catch (err) {
       setError((err as Error).message)

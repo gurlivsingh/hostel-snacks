@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, inr } from '../lib'
+import { inr, rpc } from '../lib'
 import { Notice, Spinner } from '../ui'
 import { PageTitle, useLiveVersion } from './AdminApp'
 import { BarChart, shortDate, Stat } from './Dashboard'
@@ -23,7 +23,7 @@ export default function Analytics() {
   const [data, setData] = useState<AnalyticsData>()
   const [error, setError] = useState('')
   useEffect(() => {
-    api<AnalyticsData>(`/api/admin/analytics?from=${from}&to=${to}`).then((d) => { setData(d); setError('') }, (e: Error) => setError(e.message))
+    rpc<AnalyticsData>('admin_analytics', { p_from: from || null, p_to: to || null }).then((d) => { setData(d); setError('') }, (e: Error) => setError(e.message))
   }, [from, to, live])
 
   const preset = (days: number) => { const t = istToday(); setTo(t); setFrom(daysBefore(t, days - 1)) }

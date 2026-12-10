@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api } from '../lib'
+import { rpc } from '../lib'
 import { Field, Notice, Spinner } from '../ui'
 import { PageTitle } from './AdminApp'
 import { ImageInput } from './Products'
@@ -14,7 +14,7 @@ export default function Settings() {
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
   const [busy, setBusy] = useState(false)
-  useEffect(() => { api<StoreSettings>('/api/admin/settings').then(setForm, (e: Error) => setError(e.message)) }, [])
+  useEffect(() => { rpc<StoreSettings>('admin_settings').then(setForm, (e: Error) => setError(e.message)) }, [])
   if (!form) return error ? <Notice tone="error">{error}</Notice> : <Spinner />
 
   const set = <K extends keyof StoreSettings>(key: K, value: StoreSettings[K]) => { setForm({ ...form, [key]: value }); setSaved(false) }
@@ -24,7 +24,7 @@ export default function Settings() {
     setBusy(true)
     setError('')
     try {
-      setForm(await api<StoreSettings>('/api/admin/settings', { method: 'PUT', body: { ...form, logoUrl: form!.logoUrl ?? '' } }))
+      setForm(await rpc<StoreSettings>('admin_save_settings', { p: { ...form, logoUrl: form!.logoUrl ?? '' } }))
       setSaved(true)
     } catch (err) {
       setError((err as Error).message)

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import qrcode from 'qrcode-generator'
-import { api, ApiError, dateTime, getSocket, inr, recentOrders, rememberOrder, spacedRef, upiLink, type PublicOrder } from '../lib'
+import { dateTime, inr, recentOrders, rememberOrder, spacedRef, rpc, upiLink, type PublicOrder } from '../lib'
 import { Field, Icon, Notice, Spinner } from '../ui'
 import { cleanPhone } from './Checkout'
 
@@ -23,12 +23,12 @@ export default function OrderPage() {
 
   const fetchOrder = useCallback(async (p: string) => {
     try {
-      const o = await api<PublicOrder>('/api/orders/track', { body: { orderNumber, phone: p } })
+      const o = await rpc<PublicOrder>('track_order', { p_order_number: orderNumber, p_phone: p })
       setOrder(o)
       setError('')
       rememberOrder(o.orderNumber, cleanPhone(p))
     } catch (err) {
-      setError((err as ApiError).message)
+      setError((err as Error).message)
     } finally {
       setLoading(false)
     }
@@ -36,25 +36,19 @@ export default function OrderPage() {
 
   useEffect(() => { if (knownPhone) fetchOrder(knownPhone) }, [knownPhone, fetchOrder])
 
-  // Live status: the server pushes every change for this order. Re-sync on reconnect and when the tab comes back.
+  // Live status: check every few seconds while the order is open and the page is on screen.
+  // shortcut: polling instead of a private live channel per order; fine for a hostel-sized shop.
   const live = order && !['COMPLETED', 'CANCELLED'].includes(order.orderStatus)
   useEffect(() => {
     if (!live || !phone) return
-    const socket = getSocket()
-    const watch = () => socket.emit('order:watch', { orderNumber, phone })
-    const onStatus = (o: PublicOrder) => o.orderNumber === orderNumber.toUpperCase() && setOrder(o)
-    const resync = () => { watch(); fetchOrder(phone) }
-    const onVisible = () => document.visibilityState === 'visible' && fetchOrder(phone)
-    watch()
-    socket.on('order:status', onStatus)
-    socket.io.on('reconnect', resync)
-    document.addEventListener('visibilitychange', onVisible)
+    const check = () => document.visibilityState === 'visible' && fetchOrder(phone)
+    const timer = setInterval(check, 5000)
+    document.addEventListener('visibilitychange', check)
     return () => {
-      socket.off('order:status', onStatus)
-      socket.io.off('reconnect', resync)
-      document.removeEventListener('visibilitychange', onVisible)
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', check)
     }
-  }, [live, phone, orderNumber, fetchOrder])
+  }, [live, phone, fetchOrder])
 
   if (loading) return <Spinner label="Finding your order" />
 
@@ -200,7 +194,7 @@ function PayPanel({ order, phone, onUpdate }: { order: PublicOrder; phone: strin
     setBusy(true)
     setError('')
     try {
-      onUpdate(await api<PublicOrder>('/api/orders/payment', { body: { orderNumber: order.orderNumber, phone, upiRef: digits } }))
+      onUpdate(await rpc<PublicOrder>('submit_payment', { p_order_number: order.orderNumber, p_phone: phone, p_upi_ref: digits }))
       setEditing(false)
       setRef('')
     } catch (err) {
@@ -301,7 +295,7 @@ export function TrackPage() {
     setBusy(true)
     setError('')
     try {
-      const order = await api<PublicOrder>('/api/orders/track', { body: { orderNumber, phone } })
+      const order = await rpc<PublicOrder>('track_order', { p_order_number: orderNumber, p_phone: phone })
       rememberOrder(order.orderNumber, cleanPhone(phone))
       navigate(`/order/${order.orderNumber}`, { state: { phone: cleanPhone(phone) } })
     } catch (err) {

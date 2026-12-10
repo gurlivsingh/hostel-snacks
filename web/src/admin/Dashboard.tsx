@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { api, inr } from '../lib'
+import { inr, rpc } from '../lib'
 import { Icon, Notice, Spinner } from '../ui'
 import { PageTitle, useLiveVersion } from './AdminApp'
 import StockList from './Inventory'
 
 type HomeData = {
   isOpen: boolean; ordersToday: number; revenueToday: number; toConfirm: number; toPack: number; ready: number
-  setup: { roomNumber: boolean; upiId: boolean; stockEntered: boolean; imageUploads: boolean }
+  setup: { roomNumber: boolean; upiId: boolean; stockEntered: boolean }
 }
 
 export const shortDate = (key: string) => new Date(`${key}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
@@ -53,14 +53,14 @@ export default function Dashboard() {
   const [data, setData] = useState<HomeData>()
   const [error, setError] = useState('')
   const [toggling, setToggling] = useState(false)
-  const refresh = useCallback(() => api<HomeData>('/api/admin/dashboard').then(setData, (e: Error) => setError(e.message)), [])
+  const refresh = useCallback(() => rpc<HomeData>('admin_dashboard').then(setData, (e: Error) => setError(e.message)), [])
   useEffect(() => { refresh() }, [refresh, live])
 
   async function toggleStore() {
     setToggling(true)
     setError('')
     try {
-      await api('/api/admin/settings/open', { body: { isOpen: !data!.isOpen } })
+      await rpc('admin_set_open', { p_is_open: !data!.isOpen })
       await refresh()
     } catch (e) {
       setError((e as Error).message)
@@ -73,7 +73,6 @@ export default function Dashboard() {
     roomNumber: ['Set the pickup room number', '/admin/settings'],
     upiId: ['Add your UPI ID so customers can pay', '/admin/settings'],
     stockEntered: ['Enter your stock below', ''],
-    imageUploads: ['Optional: add CLOUDINARY_URL to upload product photos (see README)', ''],
   }).filter(([k]) => !data.setup[k as keyof HomeData['setup']])
 
   return (

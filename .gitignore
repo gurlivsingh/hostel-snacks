@@ -6,3 +6,4 @@ devdb/data
 devdb/test-data
 *.log
 .claude/
+*.local

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { api, dateTime } from '../lib'
+import { dateTime, rpc } from '../lib'
 import { Icon, Notice, Spinner } from '../ui'
 import { useLiveVersion } from './AdminApp'
 import type { AdminProduct } from './Products'
@@ -22,7 +22,7 @@ export default function StockList() {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [historyKey, setHistoryKey] = useState(0)
-  const refresh = useCallback(() => api<AdminProduct[]>('/api/admin/products').then(setProducts, (e: Error) => setError(e.message)), [])
+  const refresh = useCallback(() => rpc<AdminProduct[]>('admin_products').then(setProducts, (e: Error) => setError(e.message)), [])
   useEffect(() => { if (!counting) refresh() }, [refresh, live, counting])
 
   const needle = search.trim().toLowerCase()
@@ -38,7 +38,7 @@ export default function StockList() {
     setMessage('')
     setProducts((list) => list?.map((x) => (x.id === p.id ? { ...x, stock: x.stock + delta } : x))) // show it at once; refresh below corrects it
     try {
-      await api('/api/admin/inventory', { body: { changes: [{ productId: p.id, type: delta > 0 ? 'RESTOCK' : 'ADJUSTMENT', delta }], note: delta > 0 ? '+1 on stock page' : '−1 on stock page' } })
+      await rpc('admin_adjust_stock', { p_changes: [{ productId: p.id, type: delta > 0 ? 'RESTOCK' : 'ADJUSTMENT', delta }], p_note: delta > 0 ? '+1 on stock page' : '−1 on stock page' })
       setHistoryKey((k) => k + 1)
     } catch (e) {
       setError((e as Error).message)
@@ -50,8 +50,8 @@ export default function StockList() {
   async function saveCounts() {
     setError('')
     try {
-      await api('/api/admin/inventory', {
-        body: { changes: changed.map((p) => ({ productId: p.id, type: 'ADJUSTMENT', set: Number(counts[p.id]), expected: p.stock })), note: 'Stock count' },
+      await rpc('admin_adjust_stock', {
+        p_changes: changed.map((p) => ({ productId: p.id, type: 'ADJUSTMENT', set: Number(counts[p.id]), expected: p.stock })), p_note: 'Stock count',
       })
       setMessage(`Saved ${changed.length} stock ${changed.length === 1 ? 'count' : 'counts'}.`)
       setCounting(false)
@@ -147,7 +147,7 @@ function RestockDialog({ product, onClose, onDone }: { product: AdminProduct; on
     setBusy(true)
     setError('')
     try {
-      await api('/api/admin/inventory', { body: { changes: [{ productId: product.id, type: mode === 'add' ? 'RESTOCK' : 'ADJUSTMENT', delta: mode === 'add' ? n : -n }], note: note || undefined } })
+      await rpc('admin_adjust_stock', { p_changes: [{ productId: product.id, type: mode === 'add' ? 'RESTOCK' : 'ADJUSTMENT', delta: mode === 'add' ? n : -n }], p_note: note || null })
       onDone(`${product.name}: ${mode === 'add' ? 'added' : 'removed'} ${n}. New stock ${product.stock + (mode === 'add' ? n : -n)}.`)
     } catch (e) {
       setError((e as Error).message)
@@ -183,11 +183,8 @@ function History({ products, refreshKey }: { products: AdminProduct[]; refreshKe
   const [total, setTotal] = useState(0)
   const [error, setError] = useState('')
   const fetchPage = useCallback(async (skip: number) => {
-    const q = new URLSearchParams({ take: '30', skip: String(skip) })
-    if (productId) q.set('productId', productId)
-    if (type) q.set('type', type)
     try {
-      const res = await api<{ rows: Txn[]; total: number }>(`/api/admin/inventory/transactions?${q}`)
+      const res = await rpc<{ rows: Txn[]; total: number }>('admin_stock_history', { p_product_id: productId || null, p_type: type || null, p_take: 30, p_skip: skip })
       setRows((r) => (skip ? [...r, ...res.rows] : res.rows))
       setTotal(res.total)
     } catch (e) {

@@ -1,0 +1,55 @@
+# Builds the website and publishes it on GitHub Pages on every push to main.
+# Needs two repository variables (Settings → Secrets and variables → Actions → Variables):
+#   SUPABASE_URL  and  SUPABASE_KEY (the publishable key). Both are public by design.
+name: Deploy website
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Check Supabase settings
+        run: |
+          if [ -z "${{ vars.SUPABASE_URL }}" ] || [ -z "${{ vars.SUPABASE_KEY }}" ]; then
+            echo "::error::Add SUPABASE_URL and SUPABASE_KEY under Settings → Secrets and variables → Actions → Variables"
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm run build
+        env:
+          VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          VITE_SUPABASE_KEY: ${{ vars.SUPABASE_KEY }}
+          BASE_PATH: /${{ github.event.repository.name }}/
+      # GitHub Pages has no app routing: serving the app for unknown paths lets links like /order/SN7K3P9Q open directly.
+      - run: cp web/dist/index.html web/dist/404.html
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

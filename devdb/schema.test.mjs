@@ -1,0 +1,214 @@
+// Loads supabase/schema.sql into a throwaway database on a real PostgreSQL and checks every rule
+// as a customer (anon), a signed-in stranger and the owner. Supabase's auth/storage/realtime parts are stubbed.
+// Run: npm test   (needs a PostgreSQL on TEST_DATABASE_URL, e.g. the one from `npm run db`)
+import { test, before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import pg from 'pg'
+
+const base = process.env.TEST_DATABASE_URL ?? 'postgresql://postgres:postgres@localhost:5433/postgres'
+const dbName = `schema_test_${process.pid}`
+const OWNER = '11111111-1111-1111-1111-111111111111'
+const STRANGER = '22222222-2222-2222-2222-222222222222'
+let root, db
+
+const STUBS = `
+do $$ begin
+  if not exists (select from pg_roles where rolname = 'anon') then create role anon nologin; end if;
+  if not exists (select from pg_roles where rolname = 'authenticated') then create role authenticated nologin; end if;
+end $$;
+-- Supabase grants everything to these roles by default; the schema must take that back.
+alter default privileges in schema public grant all on tables to anon, authenticated;
+alter default privileges in schema public grant all on functions to anon, authenticated;
+grant usage on schema public to anon, authenticated;
+create schema auth;
+create table auth.users (id uuid primary key, email text);
+create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+grant usage on schema auth to anon, authenticated;
+create schema storage;
+create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text, name text);
+alter table storage.objects enable row level security;
+grant usage on schema storage to anon, authenticated;
+grant select, insert on storage.objects to anon, authenticated;
+create publication supabase_realtime;
+`
+
+/** Runs one query as a Supabase role: 'anon', or 'authenticated' with a user id. */
+async function as(role, sql, params = [], userId = '') {
+  await db.query('begin')
+  try {
+    await db.query(`set local role ${role}`)
+    await db.query(`select set_config('request.jwt.claim.sub', $1, true)`, [userId])
+    const res = await db.query(sql, params)
+    await db.query('commit')
+    return res.rows
+  } catch (e) {
+    await db.query('rollback')
+    throw e
+  }
+}
+const anon = async (fn, ...args) => (await as('anon', `select public.${fn}(${args.map((_, i) => `$${i + 1}`).join(', ')}) r`, args))[0].r
+const owner = async (fn, ...args) => (await as('authenticated', `select public.${fn}(${args.map((_, i) => `$${i + 1}`).join(', ')}) r`, args, OWNER))[0].r
+const rejects = (p, message) => assert.rejects(p, (e) => { assert.match(e.message, message); return true })
+
+before(async () => {
+  root = new pg.Client(base)
+  await root.connect()
+  await root.query(`drop database if exists ${dbName}`)
+  await root.query(`create database ${dbName} encoding 'UTF8' template template0 lc_collate 'C' lc_ctype 'C'`)
+  db = new pg.Client(base.replace(/\/[^/]*$/, `/${dbName}`))
+  await db.connect()
+  await db.query(STUBS)
+  await db.query(readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8'))
+  await db.query(`insert into auth.users values ($1, 'owner@example.com'), ($2, 'someone@example.com')`, [OWNER, STRANGER])
+  await db.query(`insert into public.admins (user_id) values ($1)`, [OWNER])
+})
+after(async () => {
+  await db?.end()
+  await root?.query(`drop database if exists ${dbName}`)
+  await root?.end()
+})
+
+const product = async (name) => (await db.query(`select * from "Product" where name = $1`, [name])).rows[0]
+const items = (...lines) => JSON.stringify(lines.map(([productId, quantity]) => ({ productId, quantity })))
+
+test('customers cannot read private tables or call owner functions', async () => {
+  for (const table of ['"Order"', '"OrderItem"', '"StoreSettings"', '"InventoryTransaction"', 'admins'])
+    await rejects(as('anon', `select * from ${table}`), /permission denied/)
+  await rejects(as('anon', `update "Product" set price = 1`), /permission denied/)
+  await rejects(anon('admin_dashboard'), /permission denied/)
+  await rejects(anon('apply_stock_changes', '[]', null), /permission denied/)
+  assert.equal((await as('anon', `select count(*)::int n from "Product"`))[0].n, 24) // the menu itself is public
+})
+
+test('a signed-in account that is not the owner gets nothing', async () => {
+  await rejects(as('authenticated', `select public.admin_dashboard()`, [], STRANGER), /sign in as the store owner/)
+  await rejects(as('authenticated', `select public.admin_adjust_stock('[]', null)`, [], STRANGER), /sign in as the store owner/)
+  assert.equal((await as('authenticated', `select count(*)::int n from "Order"`, [], STRANGER))[0].n, 0)
+  await rejects(as('authenticated', `insert into storage.objects (bucket_id, name) values ('product-images', 'x.webp')`, [], STRANGER), /row-level security/)
+  await as('authenticated', `insert into storage.objects (bucket_id, name) values ('product-images', 'x.webp')`, [], OWNER)
+  assert.equal(await owner('admin_me'), 'owner@example.com')
+})
+
+test('store stays closed until room number and UPI ID are set', async () => {
+  assert.equal((await anon('get_store')).store.isOpen, false)
+  const maggi = await product('Maggi')
+  await rejects(anon('create_order', 'Asha', '9876543210', items([maggi.id, 1])), /closed/)
+  await rejects(owner('admin_set_open', true), /room number and your UPI ID/)
+  await rejects(owner('admin_save_settings', { storeName: 'Snacks', roomNumber: '214', upiId: 'not a upi', isOpen: true }), /UPI ID like/)
+  const s = await owner('admin_save_settings', { storeName: 'Snacks', roomNumber: '214', upiId: 'owner@okaxis', upiName: 'Owner', isOpen: false, lowStockThreshold: 5, minOrderValue: 0 })
+  assert.equal(s.roomNumber, '214')
+  await owner('admin_set_open', true)
+  assert.equal((await anon('get_store')).store.isOpen, true)
+})
+
+test('checkout checks every input and takes prices from the database', async () => {
+  const maggi = await product('Maggi') // ₹20, 7 in stock
+  const oreo = await product('Oreo') // ₹20, 1 in stock
+  await rejects(anon('create_order', 'A', '9876543210', items([maggi.id, 1])), /Enter your name/)
+  await rejects(anon('create_order', 'Asha', '12345', items([maggi.id, 1])), /10-digit mobile/)
+  await rejects(anon('create_order', 'Asha', '9876543210', '[]'), /cart is empty/)
+  await rejects(anon('create_order', 'Asha', '9876543210', items([maggi.id, 51])), /cannot be ordered/)
+  await rejects(anon('create_order', 'Asha', '9876543210', items([maggi.id, 1.5])), /cannot be ordered/)
+  await rejects(anon('create_order', 'Asha', '9876543210', JSON.stringify([{ productId: maggi.id, quantity: 1, price: 1 }, { productId: 'nope', quantity: 1 }])), /no longer sold/)
+  await rejects(anon('create_order', 'Asha', '9876543210', items([oreo.id, 2])), /Only 1 × Oreo left/)
+  await rejects(anon('create_order', 'Asha', '9876543210', items([(await product('Bourbon')).id, 1])), /Bourbon is out of stock/)
+
+  const { order, phone } = await anon('create_order', '  Asha  ', '+91 98765 43210', items([maggi.id, 2], [maggi.id, 1], [oreo.id, 1]))
+  assert.equal(phone, '9876543210')
+  assert.equal(order.customerName, 'Asha')
+  assert.match(order.orderNumber, /^SN[A-Z0-9]{6}$/)
+  assert.equal(order.totalAmount, 3 * 20 + 20)
+  assert.deepEqual(order.items.map((i) => [i.name, i.quantity]), [['Maggi', 3], ['Oreo', 1]])
+  assert.deepEqual(order.payTo, { upiId: 'owner@okaxis', upiName: 'Owner' })
+  assert.equal(order.pickup, null) // room number only after payment is confirmed
+  assert.equal((await product('Maggi')).stock, 7) // orders never change stock
+})
+
+test('UPI payment: customer sends reference, owner confirms, customer sees pickup room', async () => {
+  const maggi = await product('Maggi')
+  const { order } = await anon('create_order', 'Ravi', '9123456780', items([maggi.id, 1]))
+  await rejects(anon('track_order', order.orderNumber, '9000000000'), /No order found/)
+  await rejects(anon('submit_payment', order.orderNumber, '9123456780', '1234'), /12-digit/)
+  const sent = await anon('submit_payment', order.orderNumber.toLowerCase(), '9123456780', '4321 0987 6543')
+  assert.equal(sent.upiRef, '432109876543')
+  assert.ok(sent.paymentSubmittedAt)
+
+  const other = (await anon('create_order', 'Meera', '9988776655', items([maggi.id, 1]))).order
+  await rejects(anon('submit_payment', other.orderNumber, '9988776655', '432109876543'), /already used/)
+
+  const dash = await owner('admin_dashboard')
+  assert.equal(dash.toConfirm, 1)
+  const list = await owner('admin_orders', 'confirm', null, null, null, 1)
+  assert.equal(list.orders.length, 1)
+  assert.equal(list.counts.confirm, 1)
+  assert.equal(list.counts.unpaid, 2)
+  const id = list.orders[0].id
+  assert.equal(list.orders[0].items[0].productNameSnapshot, 'Maggi')
+
+  await rejects(owner('admin_confirm_payment', (await owner('admin_orders', 'unpaid', null, null, 'Meera', 1)).orders[0].id), /not waiting for a payment check/)
+  await owner('admin_confirm_payment', id)
+  const tracked = await anon('track_order', order.orderNumber, '09123456780')
+  assert.equal(tracked.orderStatus, 'PLACED')
+  assert.equal(tracked.pickup.roomNumber, '214')
+  assert.equal(tracked.payTo, null)
+  await rejects(anon('submit_payment', order.orderNumber, '9123456780', '111122223333'), /no longer waiting/)
+
+  await owner('admin_set_status', id, 'READY')
+  await rejects(owner('admin_set_status', id, 'PREPARING'), /cannot move/)
+  await owner('admin_set_status', id, 'COMPLETED')
+  await rejects(owner('admin_cancel_order', id, 'oops'), /can no longer be cancelled/)
+  await rejects(owner('admin_cancel_order', other.id ?? (await owner('admin_orders', 'unpaid', null, null, 'Meera', 1)).orders[0].id, 'x'), /short reason/)
+
+  const stats = await owner('admin_analytics', null, null)
+  assert.equal(stats.today.revenue, 20)
+  assert.equal(stats.bestSellers[0].name, 'Maggi')
+  assert.equal(stats.daily.length, 30)
+  assert.equal((await owner('admin_dashboard')).revenueToday, 20)
+})
+
+test('stock is changed only by the owner, with history and stale-edit protection', async () => {
+  const munch = await product('Munch') // 4
+  await owner('admin_adjust_stock', JSON.stringify([{ productId: munch.id, type: 'RESTOCK', delta: 6 }]), '−1 damaged packet (₹10)')
+  assert.equal((await product('Munch')).stock, 10)
+  await rejects(owner('admin_adjust_stock', JSON.stringify([{ productId: munch.id, type: 'ADJUSTMENT', delta: -11 }]), null), /below 0/)
+  await rejects(owner('admin_adjust_stock', JSON.stringify([{ productId: munch.id, type: 'ADJUSTMENT', set: 3, expected: 4 }]), null), /changed to 10 somewhere else/)
+  await rejects(owner('admin_adjust_stock', JSON.stringify([{ productId: munch.id, type: 'ADJUSTMENT', set: 3, delta: 1 }]), null), /either/)
+  await owner('admin_adjust_stock', JSON.stringify([{ productId: munch.id, type: 'ADJUSTMENT', set: 3, expected: 10 }]), 'Stock count')
+  const history = await owner('admin_stock_history', munch.id, null, 50, 0)
+  assert.deepEqual(history.rows.map((r) => [r.previousStock, r.newStock, r.note]), [[10, 3, 'Stock count'], [4, 10, '−1 damaged packet (₹10)'], [0, 4, 'Opening stock (from Notion)']])
+  assert.equal(history.rows[0].product.name, 'Munch')
+})
+
+test('products and categories: create, edit, protected delete', async () => {
+  await rejects(owner('admin_save_category', null, 'Chips', 9), /already a category/)
+  await owner('admin_save_category', null, 'Sweets', 6)
+  const sweets = (await owner('admin_categories')).find((c) => c.name === 'Sweets')
+  assert.equal(sweets._count.products, 0)
+  await rejects(owner('admin_save_product', null, { name: 'Ladoo', price: 0, categoryId: sweets.id }), /Price must be between/)
+  await rejects(owner('admin_save_product', null, { name: 'Ladoo', price: 15, categoryId: sweets.id, imageUrl: 'http://x' }), /https/)
+  const ladoo = await owner('admin_save_product', null, { name: 'Ladoo', price: 15, mrp: 12, categoryId: sweets.id, stock: 5, isActive: true, isFeatured: false })
+  assert.equal(ladoo.stock, 5)
+  const edited = await owner('admin_save_product', ladoo.id, { name: 'Besan Ladoo', price: 18, categoryId: sweets.id, stock: 8, expectedStock: 5, isActive: true, isFeatured: true })
+  assert.equal(edited.price, 18)
+  assert.equal(edited.stock, 8)
+  await rejects(owner('admin_save_product', ladoo.id, { name: 'Besan Ladoo', price: 18, categoryId: sweets.id, stock: 1, expectedStock: 5 }), /somewhere else/)
+  await rejects(owner('admin_delete_category', sweets.id), /still has 1 product/)
+  await rejects(owner('admin_delete_product', (await product('Maggi')).id), /past orders/)
+  await owner('admin_delete_product', ladoo.id)
+  await owner('admin_delete_category', sweets.id)
+  const listed = await owner('admin_products')
+  assert.equal(listed.length, 24)
+  assert.equal(listed.find((p) => p.name === 'Maggi')._count.orderItems > 0, true)
+
+  await owner('admin_save_product', (await product('Hell')).id, { name: 'Hell', price: 90, categoryId: (await product('Hell')).categoryId, isActive: false })
+  assert.equal((await anon('get_store')).products.some((p) => p.name === 'Hell'), false)
+  assert.equal((await as('anon', `select count(*)::int n from "Product"`))[0].n, 23) // hidden products are hidden from direct reads too
+})
+
+test('one phone cannot pile up unpaid orders', async () => {
+  const maggi = await product('Maggi')
+  for (let i = 0; i < 3; i++) await anon('create_order', 'Spam', '9000000001', items([maggi.id, 1]))
+  await rejects(anon('create_order', 'Spam', '9000000001', items([maggi.id, 1])), /already have unpaid orders/)
+})

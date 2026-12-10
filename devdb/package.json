@@ -2,6 +2,9 @@
   "name": "devdb",
   "private": true,
   "type": "module",
-  "description": "Local PostgreSQL for development and tests (not deployed).",
-  "dependencies": { "embedded-postgres": "18.7.0-beta.19" }
+  "description": "Local PostgreSQL for testing supabase/schema.sql (not deployed).",
+  "dependencies": {
+    "embedded-postgres": "18.7.0-beta.19",
+    "pg": "^8.23.1"
+  }
 }

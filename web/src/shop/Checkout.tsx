@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router'
-import { api, inr, load, rememberOrder, save, type CheckoutResponse } from '../lib'
+import { inr, load, rememberOrder, rpc, save, type CheckoutResponse } from '../lib'
 import { Field, Icon, Notice, Spinner } from '../ui'
 import { useCart, useStore } from './state'
 
@@ -37,7 +37,7 @@ export default function Checkout() {
     setBusy(true)
     try {
       const items = cart.lines.map((l) => ({ productId: l.product.id, quantity: l.quantity }))
-      const res = await api<CheckoutResponse>('/api/checkout', { body: { name: name.trim(), phone: digits, items } })
+      const res = await rpc<CheckoutResponse>('create_order', { p_name: name.trim(), p_phone: digits, p_items: items })
       rememberOrder(res.order.orderNumber, res.phone)
       navigate(`/order/${res.order.orderNumber}`, { replace: true, state: { phone: res.phone } })
       cart.clear()

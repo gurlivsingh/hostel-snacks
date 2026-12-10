@@ -1,7 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, NavLink, Route, Routes, useNavigate } from 'react-router'
-import { io } from 'socket.io-client'
-import { api, inr, load, save, spacedRef, type OrderStatus } from '../lib'
+import { inr, load, rpc, save, spacedRef, supabase, type OrderStatus } from '../lib'
 import { Field, Icon, Notice, Spinner, type IconName } from '../ui'
 import Analytics from './Analytics'
 import Dashboard from './Dashboard'
@@ -31,7 +30,7 @@ const NAV: { to: string; label: string; icon: IconName }[] = [
 export default function AdminApp() {
   const [user, setUser] = useState<string | null | undefined>(undefined)
   useEffect(() => {
-    api<{ username: string }>('/api/admin/me').then((u) => setUser(u.username), () => setUser(null))
+    rpc<string>('admin_me').then(setUser, () => setUser(null)) // the saved sign-in, if any, is checked by the database
     const onLoggedOut = () => setUser(null)
     window.addEventListener('admin:logged-out', onLoggedOut)
     return () => window.removeEventListener('admin:logged-out', onLoggedOut)
@@ -44,7 +43,7 @@ export default function AdminApp() {
 }
 
 function Login({ onDone }: { onDone: (u: string) => void }) {
-  const [username, setUsername] = useState('')
+  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -53,7 +52,13 @@ function Login({ onDone }: { onDone: (u: string) => void }) {
     setBusy(true)
     setError('')
     try {
-      onDone((await api<{ username: string }>('/api/admin/login', { body: { username, password } })).username)
+      const { error: signInError } = await supabase.auth.signInWithPassword({ email: email.trim(), password })
+      if (signInError) throw new Error(signInError.code === 'invalid_credentials' ? 'Wrong email or password.' : signInError.message)
+      const me = await rpc<string>('admin_me').catch(async () => {
+        await supabase.auth.signOut()
+        throw new Error('This account is not the store owner.')
+      })
+      onDone(me)
     } catch (err) {
       setError((err as Error).message)
       setBusy(false)
@@ -64,7 +69,7 @@ function Login({ onDone }: { onDone: (u: string) => void }) {
       <form onSubmit={submit} className="w-full max-w-sm animate-rise space-y-5 bg-parchment p-8">
         <p className="caption">Store admin</p>
         <h1 className="display text-5xl">Sign in</h1>
-        <Field label="Username"><input className="input" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required /></Field>
+        <Field label="Email"><input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required /></Field>
         <Field label="Password"><input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></Field>
         {error && <Notice tone="error">{error}</Notice>}
         <button className="btn btn-solid w-full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
@@ -111,23 +116,34 @@ function Shell({ user, onLogout }: { user: string; onLogout: () => void }) {
   const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), [])
 
   useEffect(() => {
-    // A dedicated connection opened after login, so the server puts it in the admin room.
-    const socket = io({ forceNew: true })
-    socket.on('connect', () => { setConnected(true); setVersion((v) => v + 1) })
-    socket.on('disconnect', () => setConnected(false))
-    socket.on('order:new', (order: AdminOrder) => {
-      const id = Date.now() + Math.random()
-      setToasts((t) => [{ id, order }, ...t.filter((x) => x.order.id !== order.id)].slice(0, 4))
-      setTimeout(() => dismiss(id), 15_000)
-      setVersion((v) => v + 1)
-      if (soundRef.current && audio.current) chime(audio.current)
-    })
-    socket.on('order:updated', () => setVersion((v) => v + 1))
-    return () => { socket.close() }
+    // Live updates from Supabase. The database only sends order rows to the signed-in owner.
+    const toasted = new Set<string>()
+    const bump = () => setVersion((v) => v + 1)
+    const channel = supabase
+      .channel(`admin-${crypto.randomUUID()}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'Order' }, async (payload) => {
+        bump()
+        // Alert once per UPI reference: the customer says they paid, so the owner should check.
+        const row = payload.new as Partial<AdminOrder>
+        if (row.orderStatus !== 'PENDING_PAYMENT' || !row.upiRef || !row.id || toasted.has(row.id + row.upiRef)) return
+        toasted.add(row.id + row.upiRef)
+        const order = await rpc<AdminOrder>('admin_order', { p_id: row.id }).catch(() => null)
+        if (!order) return
+        const id = Date.now() + Math.random()
+        setToasts((t) => [{ id, order }, ...t.filter((x) => x.order.id !== order.id)].slice(0, 4))
+        setTimeout(() => dismiss(id), 15_000)
+        if (soundRef.current && audio.current) chime(audio.current)
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'Product' }, bump)
+      .subscribe((status) => {
+        setConnected(status === 'SUBSCRIBED')
+        if (status === 'SUBSCRIBED') bump() // catch up on anything missed while disconnected
+      })
+    return () => { supabase.removeChannel(channel) }
   }, [dismiss])
 
   async function logout() {
-    await api('/api/admin/logout', { method: 'POST' }).catch(() => {})
+    await supabase.auth.signOut().catch(() => {})
     onLogout()
   }
 

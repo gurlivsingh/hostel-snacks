@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { api, getSocket, load, save, type Product, type StoreData } from '../lib'
+import { load, rpc, save, supabase, type Product, type StoreData } from '../lib'
 
-// ---------- Catalogue: fetched once, then refreshed live whenever the owner or an order changes stock ----------
+// ---------- Catalogue: fetched once, then refreshed live whenever the owner changes a product or its stock ----------
 type StoreState = { data?: StoreData; error?: string; reload: () => void }
 const StoreContext = createContext<StoreState>({ reload: () => {} })
 export const useStore = () => useContext(StoreContext)
@@ -10,22 +10,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<StoreData>()
   const [error, setError] = useState<string>()
   const reload = useCallback(() => {
-    api<StoreData>('/api/store').then((d) => { setData(d); setError(undefined) }, (e: Error) => setError(e.message))
+    rpc<StoreData>('get_store').then((d) => { setData(d); setError(undefined) }, (e: Error) => setError(e.message))
   }, [])
 
   useEffect(() => {
     reload()
-    const socket = getSocket()
     let timer: ReturnType<typeof setTimeout>
     const soon = () => { clearTimeout(timer); timer = setTimeout(reload, 250) }
     const onVisible = () => document.visibilityState === 'visible' && soon()
-    socket.on('catalog:changed', soon)
-    socket.io.on('reconnect', soon)
+    const channel = supabase
+      .channel(`store-${crypto.randomUUID()}`) // unique name: React's dev double-mount must not reuse a closing channel
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'Product' }, soon)
+      .subscribe((status) => status === 'SUBSCRIBED' && soon()) // also catches up after a reconnect
+    const poll = setInterval(() => document.visibilityState === 'visible' && reload(), 60_000) // store open/closed is not pushed live
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       clearTimeout(timer)
-      socket.off('catalog:changed', soon)
-      socket.io.off('reconnect', soon)
+      clearInterval(poll)
+      supabase.removeChannel(channel)
       document.removeEventListener('visibilitychange', onVisible)
     }
   }, [reload])

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { api, dateTime, inr, spacedRef, type OrderStatus } from '../lib'
+import { dateTime, rpc, inr, spacedRef, type OrderStatus } from '../lib'
 import { Icon, Notice, Spinner } from '../ui'
 import { PageTitle, StatusBadge, useLiveVersion, type AdminOrder } from './AdminApp'
 
@@ -40,7 +40,10 @@ export default function Orders() {
   const query = new URLSearchParams({ status, page: String(page) })
   for (const k of ['q', 'from', 'to']) { const v = params.get(k); if (v) query.set(k, v) }
   const queryString = query.toString()
-  const refresh = useCallback(() => api<OrdersResponse>(`/api/admin/orders?${queryString}`).then((d) => { setData(d); setError('') }, (e: Error) => setError(e.message)), [queryString])
+  const refresh = useCallback(() => {
+    const q = new URLSearchParams(queryString)
+    return rpc<OrdersResponse>('admin_orders', { p_status: q.get('status'), p_page: Number(q.get('page')), p_q: q.get('q'), p_from: q.get('from'), p_to: q.get('to') }).then((d) => { setData(d); setError('') }, (e: Error) => setError(e.message))
+  }, [queryString])
   useEffect(() => { refresh() }, [refresh, live])
 
   // Debounced search box -> URL
@@ -49,10 +52,10 @@ export default function Orders() {
     return () => clearTimeout(t)
   }, [search]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function act(order: AdminOrder, path: string, body: unknown) {
+  async function act(order: AdminOrder, fn: string, args: Record<string, unknown>) {
     setError('')
     try {
-      await api(`/api/admin/orders/${order.id}/${path}`, { body })
+      await rpc(fn, { p_id: order.id, ...args })
       await refresh()
     } catch (e) {
       setError((e as Error).message)
@@ -108,10 +111,10 @@ export default function Orders() {
                   <div className="flex items-center gap-3">
                     <span className="text-lg font-bold tabular-nums">{inr(o.totalAmount)}</span>
                     {needsCheck(o) && (
-                      <button type="button" className="btn btn-solid btn-sm" onClick={() => act(o, 'confirm-payment', {}).catch(() => {})}>Payment received</button>
+                      <button type="button" className="btn btn-solid btn-sm" onClick={() => act(o, 'admin_confirm_payment', {}).catch(() => {})}>Payment received</button>
                     )}
                     {NEXT[o.orderStatus] && (
-                      <button type="button" className="btn btn-solid btn-sm" onClick={() => act(o, 'status', { status: NEXT[o.orderStatus]!.status }).catch(() => {})}>
+                      <button type="button" className="btn btn-solid btn-sm" onClick={() => act(o, 'admin_set_status', { p_status: NEXT[o.orderStatus]!.status }).catch(() => {})}>
                         {NEXT[o.orderStatus]!.label}
                       </button>
                     )}
@@ -135,13 +138,13 @@ export default function Orders() {
   )
 }
 
-function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?: AdminOrder; onClose: () => void; act: (o: AdminOrder, path: string, body: unknown) => Promise<void>; live: number }) {
+function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?: AdminOrder; onClose: () => void; act: (o: AdminOrder, fn: string, args: Record<string, unknown>) => Promise<void>; live: number }) {
   const [order, setOrder] = useState<AdminOrder | undefined>(initial)
   const [cancelling, setCancelling] = useState(false)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const reload = useCallback(() => api<AdminOrder>(`/api/admin/orders/${id}`).then(setOrder, (e: Error) => setError(e.message)), [id])
+  const reload = useCallback(() => rpc<AdminOrder>('admin_order', { p_id: id }).then(setOrder, (e: Error) => setError(e.message)), [id])
   useEffect(() => { reload() }, [reload, live])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -149,11 +152,11 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  async function run(path: string, body: unknown) {
+  async function run(fn: string, args: Record<string, unknown>) {
     setBusy(true)
     setError('')
     try {
-      await act(order!, path, body)
+      await act(order!, fn, args)
       await reload()
       setCancelling(false)
     } catch (e) {
@@ -209,12 +212,12 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
                   <p className="text-sm">
                     Open your UPI app and look for <b>{inr(order.totalAmount)}</b> with reference <b className="tracking-wider">{spacedRef(order.upiRef!)}</b>. Only confirm once you see the money.
                   </p>
-                  <button type="button" disabled={busy} className="btn btn-solid w-full" onClick={() => run('confirm-payment', {})}><Icon name="check" size={18} /> Payment received</button>
+                  <button type="button" disabled={busy} className="btn btn-solid w-full" onClick={() => run('admin_confirm_payment', {})}><Icon name="check" size={18} /> Payment received</button>
                   <button type="button" disabled={busy} className="btn w-full" onClick={() => { setReason('Payment not received. If you did pay, contact the store with your UPI reference.'); setCancelling(true) }}>Not received</button>
                 </div>
               )}
-              {next && <button type="button" disabled={busy} className="btn btn-solid w-full" onClick={() => run('status', { status: next.status })}>{next.label}</button>}
-              {order.orderStatus === 'PLACED' && <button type="button" disabled={busy} className="btn w-full" onClick={() => run('status', { status: 'READY' })}>Skip to ready for pickup</button>}
+              {next && <button type="button" disabled={busy} className="btn btn-solid w-full" onClick={() => run('admin_set_status', { p_status: next.status })}>{next.label}</button>}
+              {order.orderStatus === 'PLACED' && <button type="button" disabled={busy} className="btn w-full" onClick={() => run('admin_set_status', { p_status: 'READY' })}>Skip to ready for pickup</button>}
               {canCancel && !cancelling && <button type="button" className="btn w-full border-danger text-danger hover:bg-danger hover:text-parchment" onClick={() => setCancelling(true)}>Cancel order</button>}
               {cancelling && (
                 <div className="animate-fade space-y-3 border border-danger p-4">
@@ -225,7 +228,7 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
                   </p>
                   <textarea className="input" rows={2} placeholder="Reason (shown to the customer)" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} />
                   <div className="flex gap-2">
-                    <button type="button" disabled={busy || reason.trim().length < 3} className="btn flex-1 border-danger bg-danger text-parchment hover:bg-danger/90" onClick={() => run('cancel', { reason })}>{busy ? 'Cancelling…' : 'Confirm cancel'}</button>
+                    <button type="button" disabled={busy || reason.trim().length < 3} className="btn flex-1 border-danger bg-danger text-parchment hover:bg-danger/90" onClick={() => run('admin_cancel_order', { p_reason: reason })}>{busy ? 'Cancelling…' : 'Confirm cancel'}</button>
                     <button type="button" className="btn flex-1" onClick={() => setCancelling(false)}>Keep order</button>
                   </div>
                 </div>

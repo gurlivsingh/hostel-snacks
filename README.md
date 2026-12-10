@@ -3,24 +3,25 @@
 A small online store for a hostel snack room. Customers browse, pay by UPI, and collect their order from the owner's room. The owner runs everything from `/admin`.
 
 - **Customer site:** `/`. Menu, search and filters, product pages, cart, checkout, order tracking.
-- **Owner panel:** `/admin`. Stock (the home page), orders, products, analytics, settings. There is no public link to it; only the owner's username and password get in.
+- **Owner panel:** `/admin`. Stock (the home page), orders, products, analytics, settings. There is no public link to it; only the owner's account gets in.
 
 ## How it works
 
-| Part | Tech |
+| Part | What it is |
 |---|---|
-| `web/` | React 19, TypeScript, Vite, Tailwind CSS v4, React Router |
-| `server/` | Node + Express 5 (TypeScript), Prisma 7, PostgreSQL, Socket.IO, Cloudinary (optional) |
+| `web/` | The website: React 19, TypeScript, Vite, Tailwind CSS v4. Hosted free on **GitHub Pages**. |
+| `supabase/schema.sql` | The whole back end: tables, security rules and one database function per action. Runs on **Supabase** (free plan). |
+| `devdb/` | A local PostgreSQL and the tests for `schema.sql`. Not deployed. |
 
-In production, one Node process serves both the API (`/api/...`) and the built website (`web/dist`). There is no separate frontend host and no CORS setup, and the owner's login cookie stays same-origin.
+There is no server of our own. The website calls the database functions directly with Supabase's public key. That is safe because the key can do nothing except call those functions, and each one checks its inputs and who is asking. Product photos go to Supabase Storage.
 
 ### Payments: UPI, checked by you
 
 1. The customer places an order with their name and mobile number.
 2. Their order page shows a **UPI QR code with the exact amount and order ID filled in**, plus a "Pay in UPI app" button for phones and your UPI ID to copy.
 3. After paying, they type the **12-digit UPI reference number** (UTR) from their payment app and press "I've paid".
-4. You get a live alert (with an optional sound). Open the order, find that amount and reference in your UPI app, and press **Payment received**. If it's not there, press **Not received**.
-5. Only then does the customer see the pickup room, and you move the order through Preparing → Ready → Completed. Their page updates live.
+4. The admin page gets a live alert (with an optional sound). Open the order, find that amount and reference in your UPI app, and press **Payment received**. If it's not there, press **Not received**.
+5. Only then does the customer see the pickup room, and you move the order through Preparing → Ready → Completed. Their page updates within a few seconds.
 
 A reference number can only be used for one order, so the same payment can't be claimed twice. The site can't see your bank account, though, so **always check your UPI app before confirming**. Refunds are manual: if you cancel an order that was paid, send the money back by UPI yourself.
 
@@ -40,6 +41,36 @@ Customers can't order more than the stock you've set, and the menu shows "Out of
 - **Customers:** tap any product card on the menu. It opens `/product/<id>` with the photo, price, MRP, description, stock status and an Add button. Search, the category chips and the "In stock only" filter are on the menu page.
 - **Owner:** `/admin` → **Products** to add, edit (name, price, MRP, photo, description, category, featured, low-stock alert) or delete products. A product with past orders can't be deleted; untick **Visible to customers** to hide it instead. `/admin` itself is the **Stock** page.
 
+## Put it online (one-time setup)
+
+**1. Supabase (database and owner login)**
+1. Create a free account at supabase.com and a **New project**. Pick the region closest to you (Mumbai). Save the database password somewhere safe; the site doesn't need it.
+2. **SQL Editor → New query:** paste all of `supabase/schema.sql` and press **Run**. This creates everything plus the starting menu: 6 categories and 24 products from the Notion stock table, with MRPs from the rate list.
+3. **Authentication → Users → Add user → Create new user:** your email and a strong password, with **Auto Confirm User** ticked. This is your owner login.
+4. Back in the **SQL Editor**, run this with your email, to make that login the owner:
+   ```sql
+   insert into public.admins (user_id) select id from auth.users where email = 'you@example.com';
+   ```
+5. **Authentication → Sign In / Providers:** turn **off** "Allow new users to sign up".
+6. **Project Settings → API Keys:** copy the **publishable key** (`sb_publishable_…`). **Project Settings → Data API:** copy the **project URL**. Both are public by design. Never put the secret key in the website.
+
+**2. GitHub Pages (the website)**
+1. Repository **Settings → Secrets and variables → Actions → Variables:** add `SUPABASE_URL` (the project URL) and `SUPABASE_KEY` (the publishable key).
+2. **Settings → Pages → Source: GitHub Actions.** On the free GitHub plan the repository must be public for Pages to work.
+3. Every push to `main` builds and publishes the site (`.github/workflows/pages.yml`). It lives at `https://<username>.github.io/<repository>/`.
+
+**3. Open the store**
+1. Go to `…/admin` and sign in with the owner login.
+2. **Settings:** set the hostel name, **pickup room number** and **your UPI ID** (plus the name on the account). The store can't open without the room number and UPI ID. Customers only see the room after you confirm their payment.
+3. **Stock → Count everything:** type what's on the shelf and save.
+4. **Stock → Open store.** **Pause orders** closes it again, for example while you're out.
+
+**Free-plan limits.** GitHub Pages is always on, so the site opens instantly. Supabase pauses a free project after **a week with no activity**. If that happens, sign in to Supabase and press **Restore**; nothing is lost. Free projects have no automatic backups.
+
+## Change the database later
+
+`schema.sql` is for a **new** project. For later changes, write the SQL change (for example `alter table …` or `create or replace function …`), run it in the SQL Editor, and add it to `schema.sql` so a fresh setup matches. Run `npm test` first.
+
 ## Run it locally
 
 Requirements: **Node 22.12+** (24 recommended).
@@ -48,121 +79,53 @@ Requirements: **Node 22.12+** (24 recommended).
 npm install
 ```
 
-**1. Database.** Use any PostgreSQL 14+. For a zero-setup local database:
+Copy `web/.env.example` to `web/.env.local` and fill in your Supabase project URL and publishable key. Then:
+
+```powershell
+npm run dev
+```
+
+Open http://localhost:5173 for the store and http://localhost:5173/admin for the owner panel. This uses your real Supabase database, so test orders show up in the real admin. Cancel them afterwards.
+
+## Tests
+
+`npm test` loads `supabase/schema.sql` into a throwaway database on a real PostgreSQL, with small stand-ins for Supabase's login, storage and live-update parts, and runs every rule as a customer, as a signed-in stranger and as the owner. It needs a PostgreSQL on `TEST_DATABASE_URL` (default `postgresql://postgres:postgres@localhost:5433/postgres`). For a local one, run this in another terminal and leave it running:
 
 ```powershell
 npm run db
 ```
 
-This downloads a portable PostgreSQL into `devdb/` and runs it on port 5433 (database `snacks`). Leave it running.
-
 > **Windows:** the bundled PostgreSQL fails (error 3221225734) if the folder path is very long. If that happens, copy the `devdb` folder somewhere short such as `C:\devdb`, then run `npm install` and `node index.mjs` there.
-
-**2. Config.** Copy `server/.env.example` to `server/.env` and fill in `JWT_SECRET`, `ADMIN_USERNAME` and `ADMIN_PASSWORD`. The file explains each value.
-
-**3. Tables, starter menu and owner account.**
-
-```powershell
-npx -w server prisma migrate deploy
-```
-
-```powershell
-npm run seed -w server
-```
-
-```powershell
-npm run admin -w server
-```
-
-The seed adds the 6 categories and 24 products from the owner's Notion stock table (prices and quantities), with MRPs from the rate list. It only runs on an empty database, so it never overwrites your edits. Update the counts on the Stock page before opening.
-
-**4. Start.** Run each command in its own terminal:
-
-```powershell
-npm run dev:server
-```
-
-```powershell
-npm run dev:web
-```
-
-Open http://localhost:5173 for the store and http://localhost:5173/admin for the owner panel.
-
-**5. First-time owner setup** (the Stock page shows a checklist):
-
-1. **Settings:** set the hostel name, **pickup room number** and **your UPI ID** (plus the name on the account). The store can't open without the room number and UPI ID. Customers only see the room after you confirm their payment.
-2. **Stock → Count everything:** type what's on the shelf and save.
-3. **Stock → Open store.** **Pause orders** closes it again, for example while you're out.
-
-## Cloudinary (product photos, optional)
-
-Create a free Cloudinary account, copy the **API environment variable** (`cloudinary://…`) from the console into `CLOUDINARY_URL`, and restart. The upload button in Products then works. Without it, you can still paste an `https://` image link.
-
-## Deploy on Render
-
-1. Push this folder to a GitHub repository. `.env` files are git-ignored. Never commit them.
-2. **New → PostgreSQL.** Copy its **Internal Database URL**.
-3. **New → Web Service** from the repo:
-   - **Runtime:** Node
-   - **Build command:** `npm ci --include=dev && npm run build`
-   - **Start command:** `npm start`. This applies pending migrations, seeds an empty database, then starts the server.
-   - **Environment:**
-     - `NODE_VERSION=24`
-     - `NODE_ENV=production`
-     - `DATABASE_URL` (the internal URL)
-     - `JWT_SECRET`
-     - `ADMIN_USERNAME`
-     - `ADMIN_PASSWORD` (a long one: it's the only thing guarding the owner panel)
-     - optionally `CLOUDINARY_URL`
-4. Deploy, then sign in at `https://<service>.onrender.com/admin`. The owner account is created on first start. You can then delete `ADMIN_PASSWORD` from the environment.
-5. In **Settings**, add the room number and your UPI ID, then open the store.
-
-**Plans:** Render's **free** web services sleep after inactivity, so the first visitor waits about a minute and live order alerts drop while the service is asleep. Free PostgreSQL databases **expire after 30 days**. For a real store, use a paid web service (always on) and a paid database (backups).
-
-Database changes: edit `server/prisma/schema.prisma`, then run `npx -w server prisma migrate dev --name <change>` locally and commit the new migration folder. Render applies it on the next deploy.
-
-## Tests
-
-The server tests run real flows against a real PostgreSQL. Each run creates a temporary database and drops it afterwards.
-
-Point the tests at any PostgreSQL server; they need the `postgres` maintenance database:
-
-```powershell
-$env:TEST_DATABASE_URL = "postgresql://postgres:postgres@localhost:5433/postgres"; npm test
-```
-
-Without `TEST_DATABASE_URL`, the tests start their own temporary PostgreSQL on port 5434.
 
 **What the tests cover:**
 
-- owner login: every admin API refuses requests without it, rate limit on wrong passwords, CSRF header
-- closed store, missing room number or UPI ID
-- server-side prices, totals and stock limits at checkout
-- the UPI flow: owner alerted only after the reference is sent, 12-digit check, one reference per order, confirm once, pickup room only after confirmation
-- orders never change stock
-- cancelling unpaid and paid orders
-- order filters and search by UPI reference
-- order status moves forward only and reaches the customer live
-- stock edits: never negative, stale edits refused, history recorded
-- product delete protection; sales totals match
+- customers can't read orders, settings or stock history, change products, or call owner functions
+- a signed-in account that isn't the owner gets nothing, and can't upload photos
+- the store stays closed without a room number and UPI ID
+- checkout: name, phone, cart shape and quantity checks; prices and totals from the database; stock limits
+- the UPI flow: 12-digit check, one reference per order, owner confirms once, pickup room only after confirmation
+- orders never change stock; order status only moves forward
+- stock edits: never negative, stale edits refused, history recorded (including text like ₹ and −)
+- products and categories: create, edit, protected delete, hidden products really hidden
+- one phone number can't pile up unpaid orders
 
-Type-check everything with `npm run typecheck -w server` and `npx -w web tsc --noEmit`.
+Type-check the website with `npx -w web tsc --noEmit`.
 
 **Manual end-to-end check:**
 
 1. In Settings, add your UPI ID. Order something cheap from your phone and pay it with the "Pay in UPI app" button (or from a laptop, scan the QR). Type the UPI reference and press "I've paid".
 2. The admin shows "1 payment to check". Find the payment in your UPI app and press **Payment received**. The customer's page shows the pickup room.
-3. Move the order to Preparing → Ready → Completed; the customer's page updates live.
+3. Move the order to Preparing → Ready → Completed; the customer's page follows within a few seconds.
 4. Stock didn't change; use − / + on the Stock page.
 
 ## Security notes
 
-- Secrets live only in environment variables. No payment keys exist: money goes straight from the customer's UPI app to yours, and you confirm each payment yourself.
-- Prices and totals are always worked out on the server from the database, never trusted from the browser.
-- There's no public link to `/admin`, it's marked `noindex` for search engines, and there is no sign-up: only the account created from `ADMIN_USERNAME` / `ADMIN_PASSWORD` can sign in.
-- The owner session is an httpOnly, SameSite=Lax cookie (Secure in production). Admin writes also need a custom request header.
-- Rate limits are set high enough for a whole hostel sharing one Wi-Fi IP, but still cap login guessing (10 failed attempts per 15 minutes).
-- Helmet sets security headers, including a CSP that only loads scripts from this site, and fonts from the font hosts. Images may come from any `https://` link, so pasted product photo links work.
+- No secrets live in this repository or the website. The Supabase publishable key is public by design. No payment keys exist: money goes straight from the customer's UPI app to yours, and you confirm each payment yourself.
+- The browser can't read or write any table except the public menu. Every action goes through a database function that checks its inputs. Prices and totals are always worked out in the database.
+- Owner functions check that the signed-in account is listed in `public.admins`. Turn off sign-ups in Supabase anyway.
+- There's no public link to `/admin`. Supabase limits repeated wrong passwords.
+- Anti-spam: at most 3 unpaid orders per phone number per hour, and 60 new orders per 10 minutes for the whole store. Change the numbers in `create_order` if a real rush ever hits them.
+- The owner's sign-in is kept in the browser's local storage. Sign out on shared computers.
 
 ## About the prices
 

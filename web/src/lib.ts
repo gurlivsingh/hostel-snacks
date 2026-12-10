@@ -1,34 +1,23 @@
-import { io, type Socket } from 'socket.io-client'
+import { createClient } from '@supabase/supabase-js'
 
-// ---------- API ----------
-export class ApiError extends Error {
-  constructor(message: string, public status: number) {
-    super(message)
+// ---------- Back end: Supabase (database functions in supabase/schema.sql) ----------
+// The publishable key is meant to be public: the database only lets it call the checked functions.
+export const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_KEY)
+
+export class ApiError extends Error {}
+
+/** Calls one database function. Errors raised on purpose (code P0001) carry a message meant for the person using the page. */
+export async function rpc<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase.rpc(fn, args)
+  if (!error) return data as T
+  if (error.code === '42501') {
+    window.dispatchEvent(new Event('admin:logged-out'))
+    throw new ApiError('Please sign in again.')
   }
+  if (error.code === 'P0001') throw new ApiError(error.message)
+  console.error(fn, error)
+  throw new ApiError(navigator.onLine ? 'Something went wrong. Please try again.' : 'Network problem. Check your connection and try again.')
 }
-
-export async function api<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
-  let res: Response
-  try {
-    res = await fetch(path, {
-      method: opts.method ?? (opts.body === undefined ? 'GET' : 'POST'),
-      headers: { 'x-requested-with': 'fetch', ...(opts.body === undefined ? {} : { 'content-type': 'application/json' }) },
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-    })
-  } catch {
-    throw new ApiError('Network problem. Check your connection and try again.', 0)
-  }
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) {
-    if (res.status === 401 && path.startsWith('/api/admin') && path !== '/api/admin/login') window.dispatchEvent(new Event('admin:logged-out'))
-    throw new ApiError(data.error ?? `Request failed (${res.status})`, res.status)
-  }
-  return data as T
-}
-
-let shared: Socket | undefined
-/** One shared real-time connection for the storefront. */
-export const getSocket = () => (shared ??= io())
 
 // ---------- Formatting ----------
 export const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`
