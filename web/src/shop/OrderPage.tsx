@@ -7,7 +7,6 @@ import { cleanPhone } from './Checkout'
 
 const STEPS = [
   { status: 'PLACED', label: 'Order placed', at: 'paidAt' },
-  { status: 'PREPARING', label: 'Preparing', at: 'preparingAt' },
   { status: 'READY', label: 'Ready for pickup', at: 'readyAt' },
   { status: 'COMPLETED', label: 'Completed', at: 'completedAt' },
 ] as const
@@ -67,7 +66,7 @@ export default function OrderPage() {
       </div>
     )
 
-  const step = STEPS.findIndex((s) => s.status === order.orderStatus)
+  const step = STEPS.findIndex((s) => s.status === (order.orderStatus === 'PREPARING' ? 'PLACED' : order.orderStatus)) // PREPARING: old orders from before that step was removed
   const firstName = order.customerName.split(' ')[0]
 
   return (

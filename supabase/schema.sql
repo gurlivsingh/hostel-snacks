@@ -5,7 +5,7 @@
 --  * Browsers never read or write tables directly. Every action is one of the functions below, which check every input.
 --  * Customers (anon) can: read the menu, place an order, send the name on their UPI account, and look up an order with its ID + phone.
 --  * The owner signs in with Supabase Auth. Only accounts listed in public.admins can run admin_* functions.
---  * Prices and totals always come from the database, never from the browser. Orders never change stock.
+--  * Prices and totals always come from the database, never from the browser. Website orders never change stock; offline sales the owner records do.
 
 begin;
 
@@ -647,6 +647,7 @@ create function public.admin_record_sale(p_name text, p_phone text, p_items json
 language plpgsql volatile security definer set search_path = public as $$
 declare
   o public."Order";
+  r record;
   v_name text := coalesce(nullif(trim(coalesce(p_name, '')), ''), 'Walk-in');
   v_phone text := public.normalize_phone(p_phone);
 begin
@@ -667,6 +668,9 @@ begin
              where coalesce(jsonb_typeof(e -> 'price'), 'null') <> 'null' and (e ->> 'price') !~ '^([0-9]{1,5}|100000)$') then
     raise exception 'Prices must be whole rupees between 0 and 100000';
   end if;
+  select p.name, p.stock into r from jsonb_array_elements(p_items) e join public."Product" p on p.id = e ->> 'productId'
+  where (e ->> 'quantity')::int > p.stock order by p.name limit 1;
+  if found then raise exception 'Only % × % in stock. Fix the count on the Stock page first, then record the sale.', r.stock, r.name; end if;
 
   insert into public."Order" ("orderNumber", "customerName", "customerPhone", "totalAmount", "orderStatus", source, "paidAt", "acceptedAt", "completedAt")
   values (lpad(nextval('public.order_number_seq')::text, 3, '0'), v_name, v_phone, 0, 'COMPLETED', 'OFFLINE', now(), now(), now())
@@ -678,6 +682,9 @@ begin
   left join public."ProductCost" c on c."productId" = p.id
   cross join lateral (select coalesce((e ->> 'price')::int, p.price) price, (e ->> 'quantity')::int qty) x;
   update public."Order" set "totalAmount" = (select sum(subtotal) from public."OrderItem" where "orderId" = o.id) where id = o.id returning * into o;
+  -- Offline sales take the items out of stock straight away (website orders don't: the owner counts those by hand).
+  perform public.apply_stock_changes((select jsonb_agg(jsonb_build_object('productId', e ->> 'productId', 'type', 'ADJUSTMENT', 'delta', -(e ->> 'quantity')::int))
+    from jsonb_array_elements(p_items) e), 'Offline sale ' || o."orderNumber");
   return public.admin_order_json(o);
 end $$;
 

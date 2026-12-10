@@ -173,10 +173,11 @@ test('UPI payment: I have paid + UPI name places the order and shows the pickup 
   assert.equal((await owner('admin_dashboard')).revenueToday, 20)
 })
 
-test('owner records an offline sale: counted in sales at once, stock untouched', async () => {
+test('owner records an offline sale: counted in sales at once, taken out of stock', async () => {
   const before = (await owner('admin_analytics', null, null)).today.revenue
-  const lays = await product('Munch')
+  const lays = await product('Green Lays') // 9 in stock
   await rejects(owner('admin_record_sale', '', '', '[]'), /at least one item/)
+  await rejects(owner('admin_record_sale', '', '', JSON.stringify([{ productId: lays.id, quantity: 10 }])), /Only 9 × Green Lays in stock/)
   await rejects(owner('admin_record_sale', '', '12345', JSON.stringify([{ productId: lays.id, quantity: 1 }])), /10-digit/)
   await rejects(anon('admin_record_sale', '', '', JSON.stringify([{ productId: lays.id, quantity: 1 }])), /permission denied|not allowed/i)
   const sale = await owner('admin_record_sale', '', '+91 98765 11111', JSON.stringify([{ productId: lays.id, quantity: 2 }]))
@@ -186,11 +187,13 @@ test('owner records an offline sale: counted in sales at once, stock untouched',
   assert.equal(sale.orderStatus, 'COMPLETED')
   assert.equal(sale.totalAmount, lays.price * 2)
   assert.equal((await owner('admin_analytics', null, null)).today.revenue, before + lays.price * 2)
-  assert.equal((await product('Munch')).stock, lays.stock)
+  assert.equal((await product('Green Lays')).stock, lays.stock - 2)
+  const history = await owner('admin_stock_history', lays.id, null, 5, 0)
+  assert.deepEqual([history.rows[0].quantity, history.rows[0].note], [-2, `Offline sale ${sale.orderNumber}`])
 })
 
 test('cost prices: owner only, custom offline prices, profit in analytics', async () => {
-  const munch = await product('Munch')
+  const munch = await product('Green Lays') // 7 left after the sale above
   const save = (extra) => owner('admin_save_product', munch.id, { name: munch.name, price: munch.price, categoryId: munch.categoryId, isActive: true, ...extra })
   await rejects(save({ cost: 'abc' }), /Cost price must be a number/)
   await rejects(save({ cost: 25.555 }), /Cost price must be a number/)
@@ -214,7 +217,7 @@ test('cost prices: owner only, custom offline prices, profit in analytics', asyn
   assert.equal(after.revenue, before.revenue + 24)
   assert.equal(after.profit, Math.round(before.profit + 24 - 3 * 6.5))
   assert.equal(after.noCostRevenue, before.noCostRevenue)
-  assert.equal((await owner('admin_analytics', null, null)).bestSellers.find((b) => b.name === 'Munch').profit !== null, true)
+  assert.equal((await owner('admin_analytics', null, null)).bestSellers.find((b) => b.name === 'Green Lays').profit !== null, true)
 
   await save({ cost: '' }) // empty: cost removed
   assert.equal((await owner('admin_products')).find((p) => p.id === munch.id).cost, null)

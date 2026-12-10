@@ -6,7 +6,7 @@ import { PageTitle, useLiveVersion } from './AdminApp'
 import StockList from './Inventory'
 
 type HomeData = {
-  ordersToday: number; revenueToday: number; toConfirm: number; toPack: number; ready: number
+  ordersToday: number; revenueToday: number; toConfirm: number; ready: number
   setup: { roomNumber: boolean; upiId: boolean; stockEntered: boolean }
 }
 
@@ -88,10 +88,9 @@ export default function Dashboard() {
         </section>
       )}
 
-      <section className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+      <section className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-3">
         <Stat label="Accepted orders today" value={data.ordersToday} to="/admin/orders" />
         <Stat label="Sales today" value={inr(data.revenueToday)} to="/admin/analytics" />
-        <Stat label="To pack" value={data.toPack} to="/admin/orders?status=new" tone={data.toPack ? 'warn' : undefined} />
         <Stat label="Waiting for pickup" value={data.ready} to="/admin/orders?status=ready" />
       </section>
 

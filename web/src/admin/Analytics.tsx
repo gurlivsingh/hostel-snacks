@@ -59,11 +59,11 @@ export default function Analytics() {
 
           <section className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label="Total sales" value={inr(data.range.revenue)} />
-            <Stat label="Inventory cost" value={signed(data.range.inventoryCost)} />
+            <Stat label="Inventory cost" value={inr(-data.range.inventoryCost)} />
             <Stat label="Net profit" value={signed(data.range.netProfit)} tone={data.range.netProfit < 0 ? 'alert' : undefined} />
             <Stat label="Items in stock" value={data.itemsInStock} to="/admin" />
           </section>
-          <p className="mt-2 text-sm text-espresso">For the dates above. Net profit = total sales + inventory cost (money spent on stock). Items in stock is right now.</p>
+          <p className="mt-2 text-sm text-espresso">For the dates above. Net profit = total sales − inventory cost. Inventory cost is what you type in below. Items in stock is right now.</p>
 
           <Spending purchases={data.purchases} onChange={() => setReloadKey((k) => k + 1)} />
 
@@ -132,7 +132,7 @@ function Spending({ purchases, onChange }: { purchases: Purchase[]; onChange: ()
   const [day, setDay] = useState(istToday)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const value = Math.abs(Number(amount)) // typing −500 or 500 both mean ₹500 spent
+  const value = Math.abs(Number(amount)) // a stray minus sign still means money spent
 
   async function add(e: FormEvent) {
     e.preventDefault()
@@ -162,8 +162,8 @@ function Spending({ purchases, onChange }: { purchases: Purchase[]; onChange: ()
 
   return (
     <section className="hairline mt-10 border-t pt-6">
-      <h2 className="caption text-onyx">Money spent on stock</h2>
-      <p className="mt-1 text-sm text-espresso">Each time you buy stock, add what you paid. It shows above as inventory cost.</p>
+      <h2 className="caption text-onyx">Inventory cost</h2>
+      <p className="mt-1 text-sm text-espresso">Each time you buy stock, add what you paid. These add up to the inventory cost above.</p>
       <form onSubmit={add} className="mt-4 grid gap-3 sm:grid-cols-[140px_1fr_170px_auto]">
         <input className="input" type="number" step={0.01} inputMode="decimal" placeholder="₹ spent" aria-label="Amount spent in rupees" value={amount} onChange={(e) => setAmount(e.target.value)} required />
         <input className="input" placeholder="What for (optional)" aria-label="What it was for" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
@@ -177,7 +177,7 @@ function Spending({ purchases, onChange }: { purchases: Purchase[]; onChange: ()
           <li key={p.id} className="flex items-center gap-3 py-2.5">
             <span className="w-16 shrink-0 text-espresso">{shortDate(p.spentOn)}</span>
             <span className="min-w-0 flex-1 truncate">{p.note || 'Stock'}</span>
-            <b className="tabular-nums text-danger">{signed(-p.amount)}</b>
+            <b className="tabular-nums">{inr(p.amount)}</b>
             <button type="button" className="btn h-9 w-9 p-0" onClick={() => remove(p)} aria-label={`Remove ${inr(p.amount)} spent`}><Icon name="trash" size={16} /></button>
           </li>
         ))}

@@ -12,7 +12,6 @@ const TABS = [
   { key: 'all', label: 'All' },
   { key: 'confirm', label: 'Check payment' },
   { key: 'new', label: 'To accept' },
-  { key: 'preparing', label: 'Preparing' },
   { key: 'ready', label: 'Ready' },
   { key: 'completed', label: 'Completed' },
   { key: 'cancelled', label: 'Cancelled' },
@@ -22,8 +21,8 @@ const needsCheck = (o: AdminOrder) => o.orderStatus === 'PENDING_PAYMENT' && !!o
 const whatsApp = (phone: string) => `https://wa.me/91${phone}`
 
 const NEXT: Partial<Record<OrderStatus, { status: 'PREPARING' | 'READY' | 'COMPLETED'; label: string }>> = {
-  PLACED: { status: 'PREPARING', label: 'Accept order' },
-  PREPARING: { status: 'READY', label: 'Mark ready' },
+  PLACED: { status: 'READY', label: 'Accept order' }, // accepted = ready for pickup; there is no packing step
+  PREPARING: { status: 'READY', label: 'Mark ready' }, // only old orders from before the packing step was removed
   READY: { status: 'COMPLETED', label: 'Mark picked up' },
 }
 
@@ -270,7 +269,6 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
                 </div>
               )}
               {next && <button type="button" disabled={busy} className="btn btn-solid w-full" onClick={() => run('admin_set_status', { p_status: next.status })}>{next.label}</button>}
-              {order.orderStatus === 'PLACED' && <button type="button" disabled={busy} className="btn w-full" onClick={() => run('admin_set_status', { p_status: 'READY' })}>Accept and mark ready for pickup</button>}
               {canCancel && !cancelling && <button type="button" className="btn w-full border-danger text-danger hover:bg-danger hover:text-parchment" onClick={() => setCancelling(true)}>Cancel order</button>}
               {cancelling && (
                 <div className="animate-fade space-y-3 border border-danger p-4">
@@ -331,7 +329,7 @@ function RecordSale({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
         <div className="space-y-3 p-6 pb-3">
           <button type="button" onClick={onClose} className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center" aria-label="Close"><Icon name="x" /></button>
           <h2 className="display text-4xl tracking-normal">Offline sale</h2>
-          <p className="text-sm text-espresso">For things sold outside the website. It is counted in sales straight away. Change the ₹ box if you sold it for a different price. Stock is not changed, the same as website orders.</p>
+          <p className="text-sm text-espresso">For things sold outside the website. It is counted in sales straight away. Change the ₹ box if you sold it for a different price. The items are taken out of stock.</p>
           <div className="grid gap-3 sm:grid-cols-2">
             <input className="input" placeholder="Customer name (optional)" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
             <input className="input" placeholder="Phone (optional)" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={16} />
@@ -341,7 +339,7 @@ function RecordSale({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
         <ul className="flex-1 space-y-2 overflow-y-auto px-6">
           {!shown ? <Spinner /> : shown.map((p) => (
             <li key={p.id} className="hairline flex flex-wrap items-center justify-between gap-3 border-b py-2">
-              <span className="min-w-0 text-sm">{p.name} <span className="text-espresso">{inr(p.price)}</span></span>
+              <span className="min-w-0 text-sm">{p.name} <span className="text-espresso">{inr(p.price)} · {p.stock ? `${p.stock} in stock` : <b className="text-danger">out of stock</b>}</span></span>
               {qty[p.id] ? (
                 <div className="flex shrink-0 items-center gap-2">
                   <label className="flex items-center gap-1 text-sm">
@@ -349,9 +347,9 @@ function RecordSale({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
                     <input className="input h-10 w-20 px-2 text-right" type="number" min={0} step={1} inputMode="numeric" aria-label={`Price for ${p.name}`}
                       value={price[p.id] ?? String(p.price)} onChange={(e) => setPrice({ ...price, [p.id]: e.target.value })} />
                   </label>
-                  <div className="w-32"><Stepper value={qty[p.id]} max={50} onChange={(n) => setQty({ ...qty, [p.id]: n })} label={p.name} /></div>
+                  <div className="w-32"><Stepper value={qty[p.id]} max={Math.min(50, p.stock)} onChange={(n) => setQty({ ...qty, [p.id]: n })} label={p.name} /></div>
                 </div>
-              ) : <button type="button" className="btn btn-sm shrink-0" onClick={() => setQty({ ...qty, [p.id]: 1 })}><Icon name="plus" size={16} /> Add</button>}
+              ) : <button type="button" className="btn btn-sm shrink-0" disabled={p.stock === 0} onClick={() => setQty({ ...qty, [p.id]: 1 })}><Icon name="plus" size={16} /> Add</button>}
             </li>
           ))}
         </ul>
