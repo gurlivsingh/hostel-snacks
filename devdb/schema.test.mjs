@@ -245,6 +245,31 @@ test('money spent on stock: inventory cost is negative, net profit = sales + inv
   await rejects(owner('admin_delete_purchase', 'nope'), /already removed/)
 })
 
+test('owner removes a completed order recorded by mistake: out of sales, items back in stock', async () => {
+  const kurkure = await product('Kurkure') // 4 in stock, no other test touches it
+  const sale = await owner('admin_record_sale', '', '', JSON.stringify([{ productId: kurkure.id, quantity: 3 }]))
+  assert.equal((await product('Kurkure')).stock, 1)
+  const before = await owner('admin_analytics', null, null)
+  await rejects(anon('admin_remove_order', sale.id, ''), /permission denied/)
+  assert.deepEqual(await owner('admin_remove_order', sale.id, ''), { itemsBack: 3 })
+  assert.equal((await product('Kurkure')).stock, 4)
+  const after = await owner('admin_analytics', null, null)
+  assert.equal(after.range.revenue, before.range.revenue - sale.totalAmount)
+  assert.equal(after.today.revenue, before.today.revenue - sale.totalAmount)
+  const removed = await owner('admin_order', sale.id)
+  assert.deepEqual([removed.orderStatus, removed.cancelReason], ['CANCELLED', 'Removed: recorded by mistake'])
+  await rejects(owner('admin_remove_order', sale.id, ''), /Only completed orders/) // not twice
+  const history = await owner('admin_stock_history', kurkure.id, null, 5, 0)
+  assert.deepEqual([history.rows[0].quantity, history.rows[0].note], [3, `Removed order ${sale.orderNumber}`])
+
+  // A website order never took stock out, so removing it leaves stock alone.
+  const done = (await owner('admin_orders', 'completed', null, null, null, 1)).orders.find((o) => o.source === 'ONLINE')
+  const stockBefore = Number((await db.query('select sum(stock) n from "Product"')).rows[0].n)
+  assert.deepEqual(await owner('admin_remove_order', done.id, 'Test order'), { itemsBack: 0 })
+  assert.equal(Number((await db.query('select sum(stock) n from "Product"')).rows[0].n), stockBefore)
+  await rejects(owner('admin_remove_order', (await owner('admin_orders', 'unpaid', null, null, null, 1)).orders[0].id, ''), /Only completed orders/)
+})
+
 test('stock is changed only by the owner, with history and stale-edit protection', async () => {
   const munch = await product('Munch') // 4
   await owner('admin_adjust_stock', JSON.stringify([{ productId: munch.id, type: 'RESTOCK', delta: 6 }]), '−1 damaged packet (₹10)')

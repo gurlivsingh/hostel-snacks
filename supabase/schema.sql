@@ -642,7 +642,34 @@ begin
   if not found then raise exception 'This order can no longer be cancelled. It may have just changed, so please refresh.'; end if;
 end $$;
 
-/** A sale made outside the website (cash or UPI in person). Counts in sales straight away; like website orders, it does not change stock. */
+/**
+ * Removes a completed order that was recorded by mistake: it becomes CANCELLED (so it leaves sales, but the record stays)
+ * and whatever this system took out of stock for it goes back. Only offline sales take stock out; website orders never did.
+ * Returns how many items went back into stock.
+ */
+create function public.admin_remove_order(p_id text, p_reason text) returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  o public."Order";
+  v_reason text := coalesce(nullif(trim(coalesce(p_reason, '')), ''), 'Removed: recorded by mistake');
+  v_back jsonb;
+  v_items int;
+begin
+  perform public.require_admin();
+  if length(v_reason) > 200 then raise exception 'Reason is too long (max 200 characters)'; end if;
+  select * into o from public."Order" where id = p_id for update;
+  if not found or o."orderStatus" <> 'COMPLETED' then raise exception 'Only completed orders can be removed. Refresh and try again.'; end if;
+  -- shortcut: the sale's stock rows are found by their note ('Offline sale 057'); add an orderId column if notes ever get edited.
+  select jsonb_agg(jsonb_build_object('productId', "productId", 'type', 'ADJUSTMENT', 'delta', -taken)), coalesce(-sum(taken), 0)
+    into v_back, v_items
+  from (select "productId", sum(quantity) taken from public."InventoryTransaction"
+        where note = 'Offline sale ' || o."orderNumber" group by "productId" having sum(quantity) < 0) t;
+  if v_back is not null then perform public.apply_stock_changes(v_back, 'Removed order ' || o."orderNumber"); end if;
+  update public."Order" set "orderStatus" = 'CANCELLED', "cancelledAt" = now(), "cancelReason" = v_reason where id = p_id;
+  return jsonb_build_object('itemsBack', v_items);
+end $$;
+
+/** A sale made outside the website (cash or UPI in person). Counts in sales straight away and takes the items out of stock. */
 create function public.admin_record_sale(p_name text, p_phone text, p_items jsonb) returns jsonb
 language plpgsql volatile security definer set search_path = public as $$
 declare
@@ -841,7 +868,7 @@ grant execute on function public.admin_me(), public.admin_dashboard(), public.ad
   public.admin_set_open(boolean), public.admin_categories(), public.admin_save_category(text, text, int), public.admin_delete_category(text),
   public.admin_products(), public.admin_save_product(text, jsonb), public.admin_delete_product(text), public.admin_adjust_stock(jsonb, text),
   public.admin_stock_history(text, text, int, int), public.admin_orders(text, date, date, text, int), public.admin_order(text),
-  public.admin_confirm_payment(text), public.admin_set_status(text, text), public.admin_cancel_order(text, text),
+  public.admin_confirm_payment(text), public.admin_set_status(text, text), public.admin_cancel_order(text, text), public.admin_remove_order(text, text),
   public.admin_analytics(date, date), public.admin_test_alert(), public.admin_record_sale(text, text, jsonb), public.admin_set_push(boolean),
   public.admin_add_purchase(numeric, text, date), public.admin_delete_purchase(text) to authenticated;
 

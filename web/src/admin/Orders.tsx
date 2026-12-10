@@ -57,8 +57,9 @@ export default function Orders() {
   async function act(order: AdminOrder, fn: string, args: Record<string, unknown>) {
     setError('')
     try {
-      await rpc(fn, { p_id: order.id, ...args })
+      const result = await rpc(fn, { p_id: order.id, ...args })
       await refresh()
+      return result
     } catch (e) {
       setError((e as Error).message)
       throw e
@@ -183,9 +184,11 @@ function StoreSwitch({ live }: { live: number }) {
   )
 }
 
-function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?: AdminOrder; onClose: () => void; act: (o: AdminOrder, fn: string, args: Record<string, unknown>) => Promise<void>; live: number }) {
+function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?: AdminOrder; onClose: () => void; act: (o: AdminOrder, fn: string, args: Record<string, unknown>) => Promise<unknown>; live: number }) {
   const [order, setOrder] = useState<AdminOrder | undefined>(initial)
   const [cancelling, setCancelling] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const [done, setDone] = useState('')
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -204,6 +207,22 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
       await act(order!, fn, args)
       await reload()
       setCancelling(false)
+    } catch (e) {
+      setError((e as Error).message)
+    }
+    setBusy(false)
+  }
+
+  async function remove() {
+    setBusy(true)
+    setError('')
+    try {
+      const { itemsBack } = (await act(order!, 'admin_remove_order', { p_reason: reason })) as { itemsBack: number }
+      await reload()
+      setRemoving(false)
+      setDone(itemsBack
+        ? `Removed from sales. ${itemsBack} ${itemsBack === 1 ? 'item is' : 'items are'} back in stock.`
+        : 'Removed from sales. Stock was not changed, because this order never took anything out of stock.')
     } catch (e) {
       setError((e as Error).message)
     }
@@ -257,6 +276,7 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
             </dl>
             {order.cancelReason && <Notice className="mt-4">Cancel reason: {order.cancelReason}</Notice>}
             {error && <Notice tone="error" className="mt-4">{error}</Notice>}
+            {done && <Notice tone="ok" className="mt-4">{done}</Notice>}
 
             <div className="mt-6 space-y-3">
               {needsCheck(order) && (
@@ -270,6 +290,26 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
               )}
               {next && <button type="button" disabled={busy} className="btn btn-solid w-full" onClick={() => run('admin_set_status', { p_status: next.status })}>{next.label}</button>}
               {canCancel && !cancelling && <button type="button" className="btn w-full border-danger text-danger hover:bg-danger hover:text-parchment" onClick={() => setCancelling(true)}>Cancel order</button>}
+              {order.orderStatus === 'COMPLETED' && !removing && (
+                <button type="button" className="btn w-full border-danger text-danger hover:bg-danger hover:text-parchment" onClick={() => { setReason(''); setRemoving(true) }}>
+                  <Icon name="trash" size={16} /> Remove order (recorded by mistake)
+                </button>
+              )}
+              {removing && (
+                <div className="animate-fade space-y-3 border border-danger p-4">
+                  <p className="text-sm">
+                    This takes <b>{inr(order.totalAmount)}</b> out of your sales and moves the order to the Cancelled tab.{' '}
+                    {order.source === 'OFFLINE'
+                      ? 'The items it took out of stock go back in.'
+                      : <>Website orders never took items out of stock, so stock stays the same. If the customer paid, give the money back yourself.</>}
+                  </p>
+                  <input className="input" placeholder={order.source === 'OFFLINE' ? 'Reason (optional)' : 'Reason (optional, the customer sees it)'} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} />
+                  <div className="flex gap-2">
+                    <button type="button" disabled={busy} className="btn flex-1 border-danger bg-danger text-parchment hover:bg-danger/90" onClick={remove}>{busy ? 'Removing…' : 'Remove order'}</button>
+                    <button type="button" className="btn flex-1" onClick={() => setRemoving(false)}>Keep order</button>
+                  </div>
+                </div>
+              )}
               {cancelling && (
                 <div className="animate-fade space-y-3 border border-danger p-4">
                   <p className="text-sm">
