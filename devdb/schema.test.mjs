@@ -220,6 +220,28 @@ test('cost prices: owner only, custom offline prices, profit in analytics', asyn
   assert.equal((await owner('admin_products')).find((p) => p.id === munch.id).cost, null)
 })
 
+test('money spent on stock: inventory cost is negative, net profit = sales + inventory cost', async () => {
+  const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)
+  await rejects(anon('admin_add_purchase', 100, '', null), /permission denied/)
+  await rejects(as('anon', 'select * from "InventoryPurchase"'), /permission denied/)
+  await rejects(owner('admin_add_purchase', 0, '', null), /amount you spent/)
+  await rejects(owner('admin_add_purchase', 10.555, '', null), /2 digits/)
+  await rejects(owner('admin_add_purchase', 10, '', '2999-01-01'), /future/)
+  const before = await owner('admin_analytics', null, null)
+  await owner('admin_add_purchase', 1500.5, 'Chips box from D-Mart', null)
+  await owner('admin_add_purchase', 200, '', today)
+  const after = await owner('admin_analytics', null, null)
+  assert.equal(after.range.inventoryCost, before.range.inventoryCost - 1700.5)
+  assert.equal(after.range.netProfit, after.range.revenue + after.range.inventoryCost)
+  assert.equal(after.purchases.length, before.purchases.length + 2)
+  assert.equal(after.itemsInStock, Number((await db.query('select sum(stock) n from "Product"')).rows[0].n))
+  const old = await owner('admin_analytics', '2020-01-01', '2020-01-31')
+  assert.equal(old.range.inventoryCost, 0) // outside the chosen dates
+  await owner('admin_delete_purchase', after.purchases.find((x) => x.note === 'Chips box from D-Mart').id)
+  assert.equal((await owner('admin_analytics', null, null)).range.inventoryCost, before.range.inventoryCost - 200)
+  await rejects(owner('admin_delete_purchase', 'nope'), /already removed/)
+})
+
 test('stock is changed only by the owner, with history and stale-edit protection', async () => {
   const munch = await product('Munch') // 4
   await owner('admin_adjust_stock', JSON.stringify([{ productId: munch.id, type: 'RESTOCK', delta: 6 }]), '−1 damaged packet (₹10)')

@@ -97,6 +97,16 @@ create table public."InventoryTransaction" (
 create index on public."InventoryTransaction" ("productId", "createdAt");
 create index on public."InventoryTransaction" ("createdAt");
 
+-- Money the owner spent buying stock (₹). Analytics shows the total as a negative "inventory cost".
+create table public."InventoryPurchase" (
+  id text primary key default gen_random_uuid()::text,
+  amount numeric(10,2) not null check (amount > 0 and amount <= 1000000),
+  note text not null default '' check (length(note) <= 200),
+  "spentOn" date not null,
+  "createdAt" timestamptz not null default now()
+);
+create index on public."InventoryPurchase" ("spentOn");
+
 create table public."StoreSettings" (
   id int primary key default 1 check (id = 1),
   "storeName" text not null default 'Hostel Snacks',
@@ -671,6 +681,25 @@ begin
   return public.admin_order_json(o);
 end $$;
 
+/** Records money spent on stock. The date is the IST day it was spent (today if empty), never in the future. */
+create function public.admin_add_purchase(p_amount numeric, p_note text, p_spent_on date) returns void
+language plpgsql volatile security definer set search_path = public as $$
+begin
+  perform public.require_admin();
+  if p_amount is null or p_amount <= 0 or p_amount > 1000000 then raise exception 'Enter the amount you spent, between ₹0.01 and ₹10,00,000'; end if;
+  if p_amount <> round(p_amount, 2) then raise exception 'The amount can have at most 2 digits after the point'; end if;
+  if length(trim(coalesce(p_note, ''))) > 200 then raise exception 'Note is too long (max 200 characters)'; end if;
+  if p_spent_on > public.ist_today() then raise exception 'The date cannot be in the future'; end if;
+  insert into public."InventoryPurchase" (amount, note, "spentOn") values (p_amount, trim(coalesce(p_note, '')), coalesce(p_spent_on, public.ist_today()));
+end $$;
+
+create function public.admin_delete_purchase(p_id text) returns void language plpgsql volatile security definer set search_path = public as $$
+begin
+  perform public.require_admin();
+  delete from public."InventoryPurchase" where id = p_id;
+  if not found then raise exception 'That entry was already removed.'; end if;
+end $$;
+
 /** Sales = orders the owner accepted (website or offline) that were not cancelled, counted on the IST day they were accepted. */
 create function public.admin_analytics(p_from date default null, p_to date default null) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -692,6 +721,8 @@ begin
       from public."OrderItem" i join in_range o on o.id = i."orderId"
       join public."Product" p on p.id = i."productId" join public."Category" c on c.id = p."categoryId"
       left join public."ProductCost" pc on pc."productId" = i."productId"
+    ), purchases as (
+      select * from public."InventoryPurchase" where "spentOn" between v_from and v_to
     )
     select jsonb_build_object(
       'today', (select jsonb_build_object('revenue', coalesce(sum("totalAmount"), 0), 'orders', count(*)) from paid where "acceptedAt" >= public.ist_start(v_today)),
@@ -699,7 +730,11 @@ begin
       'month', (select jsonb_build_object('revenue', coalesce(sum("totalAmount"), 0), 'orders', count(*)) from paid where "acceptedAt" >= public.ist_start(date_trunc('month', v_today)::date)),
       'allTimeOrders', (select count(*) from paid),
       'range', (select jsonb_build_object('from', v_from, 'to', v_to, 'revenue', coalesce(sum("totalAmount"), 0), 'orders', count(*)) from in_range)
-               || (select jsonb_build_object('profit', round(coalesce(sum(profit), 0)), 'noCostRevenue', coalesce(sum(subtotal) filter (where profit is null), 0)) from items),
+               || (select jsonb_build_object('profit', round(coalesce(sum(profit), 0)), 'noCostRevenue', coalesce(sum(subtotal) filter (where profit is null), 0)) from items)
+               || (select jsonb_build_object('inventoryCost', -coalesce(sum(amount), 0),
+                     'netProfit', (select coalesce(sum("totalAmount"), 0) from in_range) - coalesce(sum(amount), 0)) from purchases),
+      'purchases', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'amount', amount, 'note', note, 'spentOn', "spentOn") order by "spentOn" desc, "createdAt" desc), '[]') from purchases),
+      'itemsInStock', (select coalesce(sum(stock), 0) from public."Product"),
       'daily', (select jsonb_agg(jsonb_build_object('date', to_char(d, 'YYYY-MM-DD'),
                   'revenue', (select coalesce(sum("totalAmount"), 0) from in_range where ("acceptedAt" at time zone 'Asia/Kolkata')::date = d::date),
                   'orders', (select count(*) from in_range where ("acceptedAt" at time zone 'Asia/Kolkata')::date = d::date),
@@ -786,6 +821,7 @@ alter table public."ProductCost" enable row level security;
 alter table public."Order" enable row level security;
 alter table public."OrderItem" enable row level security;
 alter table public."InventoryTransaction" enable row level security;
+alter table public."InventoryPurchase" enable row level security;
 alter table public."StoreSettings" enable row level security;
 
 revoke all on all tables in schema public from anon, authenticated;
@@ -799,7 +835,8 @@ grant execute on function public.admin_me(), public.admin_dashboard(), public.ad
   public.admin_products(), public.admin_save_product(text, jsonb), public.admin_delete_product(text), public.admin_adjust_stock(jsonb, text),
   public.admin_stock_history(text, text, int, int), public.admin_orders(text, date, date, text, int), public.admin_order(text),
   public.admin_confirm_payment(text), public.admin_set_status(text, text), public.admin_cancel_order(text, text),
-  public.admin_analytics(date, date), public.admin_test_alert(), public.admin_record_sale(text, text, jsonb), public.admin_set_push(boolean) to authenticated;
+  public.admin_analytics(date, date), public.admin_test_alert(), public.admin_record_sale(text, text, jsonb), public.admin_set_push(boolean),
+  public.admin_add_purchase(numeric, text, date), public.admin_delete_purchase(text) to authenticated;
 
 -- Live updates: the shop listens for product changes, the owner's admin page for order changes.
 -- Supabase only sends a change to someone allowed to read that row, so these read rules are also what limits live updates.

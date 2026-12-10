@@ -1,18 +1,22 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { inr, rpc } from '../lib'
-import { Notice, Spinner } from '../ui'
+import { Icon, Notice, Spinner } from '../ui'
 import { PageTitle, useLiveVersion } from './AdminApp'
 import { BarChart, shortDate, Stat } from './Dashboard'
 
 type Summary = { revenue: number; orders: number }
 type AnalyticsData = {
   today: Summary; week: Summary; month: Summary; allTimeOrders: number
-  range: { from: string; to: string; revenue: number; orders: number; profit: number; noCostRevenue: number }
+  range: { from: string; to: string; revenue: number; orders: number; profit: number; noCostRevenue: number; inventoryCost: number; netProfit: number }
+  purchases: Purchase[]; itemsInStock: number
   daily: { date: string; revenue: number; orders: number; profit: number }[]
   bestSellers: { name: string; quantity: number; revenue: number; profit: number | null }[]
   byCategory: { name: string; revenue: number }[]
 }
 
+type Purchase = { id: string; amount: number; note: string; spentOn: string }
+/** Money with a real minus sign: −₹1,500 */
+const signed = (n: number) => (n < 0 ? `−${inr(-n)}` : inr(n))
 const istToday = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)
 const daysBefore = (key: string, n: number) => new Date(new Date(`${key}T00:00:00Z`).getTime() - n * 86_400_000).toISOString().slice(0, 10)
 
@@ -22,9 +26,10 @@ export default function Analytics() {
   const [from, setFrom] = useState(() => daysBefore(istToday(), 29))
   const [data, setData] = useState<AnalyticsData>()
   const [error, setError] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
   useEffect(() => {
     rpc<AnalyticsData>('admin_analytics', { p_from: from || null, p_to: to || null }).then((d) => { setData(d); setError('') }, (e: Error) => setError(e.message))
-  }, [from, to, live])
+  }, [from, to, live, reloadKey])
 
   const preset = (days: number) => { const t = istToday(); setTo(t); setFrom(daysBefore(t, days - 1)) }
   const maxCategory = Math.max(1, ...(data?.byCategory.map((c) => c.revenue) ?? []))
@@ -52,9 +57,19 @@ export default function Analytics() {
             </div>
           </section>
 
-          <section className="mt-6">
+          <section className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Stat label="Total sales" value={inr(data.range.revenue)} />
+            <Stat label="Inventory cost" value={signed(data.range.inventoryCost)} />
+            <Stat label="Net profit" value={signed(data.range.netProfit)} tone={data.range.netProfit < 0 ? 'alert' : undefined} />
+            <Stat label="Items in stock" value={data.itemsInStock} to="/admin" />
+          </section>
+          <p className="mt-2 text-sm text-espresso">For the dates above. Net profit = total sales + inventory cost (money spent on stock). Items in stock is right now.</p>
+
+          <Spending purchases={data.purchases} onChange={() => setReloadKey((k) => k + 1)} />
+
+          <section className="mt-10">
             <p className="text-lg">
-              <b>{inr(data.range.revenue)}</b> from <b>{data.range.orders}</b> orders · profit <b>{inr(data.range.profit)}</b>
+              <b>{inr(data.range.revenue)}</b> from <b>{data.range.orders}</b> orders · profit on items sold (from cost prices) <b>{inr(data.range.profit)}</b>
               <span className="text-espresso"> · {shortDate(data.range.from)} – {shortDate(data.range.to)}</span>
             </p>
             {data.range.noCostRevenue > 0 && (
@@ -107,5 +122,66 @@ export default function Analytics() {
         </>
       )}
     </div>
+  )
+}
+
+/** Money spent buying stock: add what you paid each time; it counts as inventory cost on the day you spent it. */
+function Spending({ purchases, onChange }: { purchases: Purchase[]; onChange: () => void }) {
+  const [amount, setAmount] = useState('')
+  const [note, setNote] = useState('')
+  const [day, setDay] = useState(istToday)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const value = Math.abs(Number(amount)) // typing −500 or 500 both mean ₹500 spent
+
+  async function add(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await rpc('admin_add_purchase', { p_amount: value, p_note: note, p_spent_on: day || null })
+      setAmount('')
+      setNote('')
+      onChange()
+    } catch (err) {
+      setError((err as Error).message)
+    }
+    setBusy(false)
+  }
+
+  async function remove(p: Purchase) {
+    if (!confirm(`Remove ${inr(p.amount)}${p.note ? ` (${p.note})` : ''} from money spent?`)) return
+    setError('')
+    try {
+      await rpc('admin_delete_purchase', { p_id: p.id })
+      onChange()
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+
+  return (
+    <section className="hairline mt-10 border-t pt-6">
+      <h2 className="caption text-onyx">Money spent on stock</h2>
+      <p className="mt-1 text-sm text-espresso">Each time you buy stock, add what you paid. It shows above as inventory cost.</p>
+      <form onSubmit={add} className="mt-4 grid gap-3 sm:grid-cols-[140px_1fr_170px_auto]">
+        <input className="input" type="number" step={0.01} inputMode="decimal" placeholder="₹ spent" aria-label="Amount spent in rupees" value={amount} onChange={(e) => setAmount(e.target.value)} required />
+        <input className="input" placeholder="What for (optional)" aria-label="What it was for" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
+        <input className="input" type="date" aria-label="Day you spent it" value={day} max={istToday()} onChange={(e) => setDay(e.target.value)} />
+        <button className="btn btn-solid" disabled={busy || !(value > 0)}><Icon name="plus" size={16} /> {busy ? 'Adding…' : 'Add'}</button>
+      </form>
+      {error && <Notice tone="error" className="mt-3">{error}</Notice>}
+      <ul className="hairline mt-4 divide-y divide-stone border-y text-sm">
+        {purchases.length === 0 && <li className="py-6 text-center text-espresso">Nothing spent in these dates.</li>}
+        {purchases.map((p) => (
+          <li key={p.id} className="flex items-center gap-3 py-2.5">
+            <span className="w-16 shrink-0 text-espresso">{shortDate(p.spentOn)}</span>
+            <span className="min-w-0 flex-1 truncate">{p.note || 'Stock'}</span>
+            <b className="tabular-nums text-danger">{signed(-p.amount)}</b>
+            <button type="button" className="btn h-9 w-9 p-0" onClick={() => remove(p)} aria-label={`Remove ${inr(p.amount)} spent`}><Icon name="trash" size={16} /></button>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
