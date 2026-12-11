@@ -131,7 +131,7 @@ test('checkout checks every input and takes prices from the database', async () 
   assert.deepEqual(order.items.map((i) => [i.name, i.quantity]), [['Maggi', 3], ['Oreo', 1]])
   assert.deepEqual(order.payTo, { upiId: 'owner@okaxis', upiName: 'Owner' })
   assert.equal(order.pickup, null) // room number only once they say they've paid
-  assert.equal((await product('Maggi')).stock, 7) // orders never change stock
+  assert.equal((await product('Maggi')).stock, 7) // an unpaid order holds no stock
 })
 
 test('UPI payment: I have paid + UPI name places the order and shows the pickup room', async () => {
@@ -171,6 +171,33 @@ test('UPI payment: I have paid + UPI name places the order and shows the pickup 
   assert.equal(stats.bestSellers[0].name, 'Maggi')
   assert.equal(stats.daily.length, 30)
   assert.equal((await owner('admin_dashboard')).revenueToday, 20)
+})
+
+test('website orders: "I have paid" takes the items out of stock, cancelling puts back exactly that', async () => {
+  const hell = await product('Hell') // 5 in stock
+  const { order } = await anon('create_order', 'Neha', '9811111111', items([hell.id, 2]))
+  assert.equal((await product('Hell')).stock, 5)
+  await anon('submit_payment', order.orderNumber, '9811111111', 'Neha S')
+  assert.equal((await product('Hell')).stock, 3)
+  const id = (await owner('admin_orders', 'new', null, null, 'Neha', 1)).orders[0].id
+  // Stock fixed by hand in between: putting back must still return only the 2 this order took.
+  await owner('admin_adjust_stock', JSON.stringify([{ productId: hell.id, type: 'RESTOCK', delta: 10 }]), 'Bought a crate')
+  await owner('admin_cancel_order', id, 'Customer changed their mind')
+  assert.equal((await product('Hell')).stock, 15)
+  const history = await owner('admin_stock_history', hell.id, null, 5, 0)
+  assert.deepEqual(history.rows.slice(0, 3).map((r) => [r.quantity, r.note]),
+    [[2, `Cancelled order ${order.orderNumber}`], [10, 'Bought a crate'], [-2, `Order ${order.orderNumber}`]])
+
+  // Paid, then completed, then removed by mistake: the 1 it took goes back, once.
+  const second = await anon('create_order', 'Neha', '9811111111', items([hell.id, 1]))
+  await anon('submit_payment', second.order.orderNumber, '9811111111', 'Neha S')
+  const id2 = (await owner('admin_orders', 'new', null, null, 'Neha', 1)).orders[0].id
+  await owner('admin_set_status', id2, 'COMPLETED')
+  assert.equal((await product('Hell')).stock, 14)
+  assert.deepEqual(await owner('admin_remove_order', id2, ''), { itemsBack: 1 })
+  assert.equal((await product('Hell')).stock, 15)
+  // Put back to 5 so later tests see the seeded count.
+  await owner('admin_adjust_stock', JSON.stringify([{ productId: hell.id, type: 'ADJUSTMENT', set: 5 }]), null)
 })
 
 test('owner records an offline sale: counted in sales at once, taken out of stock', async () => {

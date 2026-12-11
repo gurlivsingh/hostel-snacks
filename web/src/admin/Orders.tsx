@@ -310,7 +310,7 @@ function OrderDrawer({ id, initial, onClose, act, live }: { id: string; initial?
                 <div className="animate-fade space-y-3 border border-danger p-4">
                   <p className="text-sm">
                     {order.paidAt
-                      ? <>You confirmed this payment, so send <b>{inr(order.totalAmount)}</b> back to {order.customerPhone} by UPI yourself. Stock is not changed: adjust it on the Stock page if needed.</>
+                      ? <>You confirmed this payment, so send <b>{inr(order.totalAmount)}</b> back to {order.customerPhone} by UPI yourself. Its items go back into stock.</>
                       : 'The customer sees this reason on their order page.'}
                   </p>
                   <textarea className="input" rows={2} placeholder="Reason (shown to the customer)" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} />

@@ -29,7 +29,7 @@ The site can't see your bank account and anyone can press "I've paid", so **chec
 
 ### Stock is yours to change
 
-Orders never change stock. You update it on the **Stock** page (the admin home):
+Every sale takes its items out of stock by itself: a website order when the customer presses "I've paid", an offline sale when you record it. Cancelling or removing an order puts back exactly what it took. Everything else you change on the **Stock** page (the admin home):
 
 - **− / +** next to each product: remove or add one unit, saved instantly.
 - **Stack icon:** add or remove several at once, with an optional note ("bought from wholesaler", "damaged").
@@ -106,7 +106,7 @@ npm run db
 - the store stays closed without a room number and UPI ID
 - checkout: name, phone, cart shape and quantity checks; prices and totals from the database; stock limits
 - the UPI flow: "I've paid" with a UPI name places the order and shows the pickup room
-- orders never change stock; order status only moves forward
+- "I've paid" and offline sales take stock out; cancelling or removing puts back exactly what was taken; order status only moves forward
 - stock edits: never negative, stale edits refused, history recorded (including text like ₹ and −)
 - products and categories: create, edit, protected delete, hidden products really hidden
 - one phone number can place as many orders as it likes

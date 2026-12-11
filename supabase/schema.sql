@@ -5,7 +5,7 @@
 --  * Browsers never read or write tables directly. Every action is one of the functions below, which check every input.
 --  * Customers (anon) can: read the menu, place an order, send the name on their UPI account, and look up an order with its ID + phone.
 --  * The owner signs in with Supabase Auth. Only accounts listed in public.admins can run admin_* functions.
---  * Prices and totals always come from the database, never from the browser. Website orders never change stock; offline sales the owner records do.
+--  * Prices and totals always come from the database, never from the browser. Every sale takes its items out of stock (website orders when the customer presses "I've paid"); cancelling puts back exactly what it took.
 
 begin;
 
@@ -92,9 +92,11 @@ create table public."InventoryTransaction" (
   "previousStock" int not null,
   "newStock" int not null,
   note text check (length(note) <= 200),
+  "orderId" text references public."Order" (id) on delete set null, -- set when an order took or returned this stock
   "createdAt" timestamptz not null default now()
 );
 create index on public."InventoryTransaction" ("productId", "createdAt");
+create index on public."InventoryTransaction" ("orderId");
 create index on public."InventoryTransaction" ("createdAt");
 
 -- Money the owner spent buying stock (₹). Analytics shows the total as a negative "inventory cost".
@@ -294,6 +296,36 @@ begin
   return jsonb_build_object('order', public.public_order(o), 'phone', v_phone);
 end $$;
 
+/**
+ * Moves an order's items out of stock (p_take) or back in, recorded against the order. Taking never goes below 0.
+ * Putting back returns exactly what this order still has out, so calling it again does nothing.
+ * Returns how many items moved.
+ */
+create function public.move_order_stock(p_order_id text, p_take boolean, p_note text) returns int
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  r record;
+  v_moved int := 0;
+begin
+  for r in
+    select p.id, p.stock,
+      case when p_take then least(l.qty, p.stock)
+           else -(select coalesce(sum(t.quantity), 0) from public."InventoryTransaction" t where t."orderId" = p_order_id and t."productId" = p.id)::int
+      end as qty
+    from (select "productId", sum(quantity)::int qty from public."OrderItem" where "orderId" = p_order_id group by 1) l
+    join public."Product" p on p.id = l."productId"
+    order by p.id
+    for update of p
+  loop
+    continue when r.qty <= 0;
+    update public."Product" set stock = r.stock + case when p_take then -r.qty else r.qty end where id = r.id;
+    insert into public."InventoryTransaction" ("productId", "transactionType", quantity, "previousStock", "newStock", note, "orderId")
+    values (r.id, 'ADJUSTMENT', case when p_take then -r.qty else r.qty end, r.stock, r.stock + case when p_take then -r.qty else r.qty end, p_note, p_order_id);
+    v_moved := v_moved + r.qty;
+  end loop;
+  return v_moved;
+end $$;
+
 /** "I've paid": the customer sends the name on their UPI account and the order is placed straight away (owner's choice:
     no payment check on the site; they look at the customer's screenshot at pickup). */
 create function public.submit_payment(p_order_number text, p_phone text, p_upi_ref text) returns jsonb
@@ -309,6 +341,7 @@ begin
   update public."Order" set "upiRef" = v_name, "paymentSubmittedAt" = now(), "orderStatus" = 'PLACED', "paidAt" = now()
   where id = o.id and "orderStatus" = 'PENDING_PAYMENT' returning * into o;
   if not found then raise exception 'This order is no longer waiting for payment.'; end if;
+  perform public.move_order_stock(o.id, true, 'Order ' || o."orderNumber");
   return public.public_order(o);
 end $$;
 
@@ -632,38 +665,36 @@ end $$;
 
 /** Money is not moved automatically: if the customer paid, the owner refunds them by UPI. */
 create function public.admin_cancel_order(p_id text, p_reason text) returns void language plpgsql volatile security definer set search_path = public as $$
-declare v_reason text := trim(coalesce(p_reason, ''));
+declare
+  v_reason text := trim(coalesce(p_reason, ''));
+  v_number text;
 begin
   perform public.require_admin();
   if length(v_reason) < 3 then raise exception 'Give a short reason for cancelling'; end if;
   if length(v_reason) > 200 then raise exception 'Reason is too long (max 200 characters)'; end if;
   update public."Order" set "orderStatus" = 'CANCELLED', "cancelledAt" = now(), "cancelReason" = v_reason
-  where id = p_id and "orderStatus" in ('PENDING_PAYMENT', 'PLACED', 'PREPARING', 'READY');
+  where id = p_id and "orderStatus" in ('PENDING_PAYMENT', 'PLACED', 'PREPARING', 'READY')
+  returning "orderNumber" into v_number;
   if not found then raise exception 'This order can no longer be cancelled. It may have just changed, so please refresh.'; end if;
+  perform public.move_order_stock(p_id, false, 'Cancelled order ' || v_number);
 end $$;
 
 /**
  * Removes a completed order that was recorded by mistake: it becomes CANCELLED (so it leaves sales, but the record stays)
- * and all its items go back into stock (owner's choice, website orders included). Returns how many items went back.
+ * and the items it took out of stock go back. Returns how many items went back.
  */
 create function public.admin_remove_order(p_id text, p_reason text) returns jsonb
 language plpgsql volatile security definer set search_path = public as $$
 declare
   o public."Order";
   v_reason text := coalesce(nullif(trim(coalesce(p_reason, '')), ''), 'Removed: recorded by mistake');
-  v_back jsonb;
-  v_items int;
 begin
   perform public.require_admin();
   if length(v_reason) > 200 then raise exception 'Reason is too long (max 200 characters)'; end if;
-  select * into o from public."Order" where id = p_id for update;
-  if not found or o."orderStatus" <> 'COMPLETED' then raise exception 'Only completed orders can be removed. Refresh and try again.'; end if;
-  select jsonb_agg(jsonb_build_object('productId', "productId", 'type', 'ADJUSTMENT', 'delta', qty)), coalesce(sum(qty), 0)
-    into v_back, v_items
-  from (select "productId", sum(quantity)::int qty from public."OrderItem" where "orderId" = o.id group by "productId") t;
-  if v_back is not null then perform public.apply_stock_changes(v_back, 'Removed order ' || o."orderNumber"); end if;
-  update public."Order" set "orderStatus" = 'CANCELLED', "cancelledAt" = now(), "cancelReason" = v_reason where id = p_id;
-  return jsonb_build_object('itemsBack', v_items);
+  update public."Order" set "orderStatus" = 'CANCELLED', "cancelledAt" = now(), "cancelReason" = v_reason
+  where id = p_id and "orderStatus" = 'COMPLETED' returning * into o;
+  if not found then raise exception 'Only completed orders can be removed. Refresh and try again.'; end if;
+  return jsonb_build_object('itemsBack', public.move_order_stock(o.id, false, 'Removed order ' || o."orderNumber"));
 end $$;
 
 /** A sale made outside the website (cash or UPI in person). Counts in sales straight away and takes the items out of stock. */
@@ -706,9 +737,7 @@ begin
   left join public."ProductCost" c on c."productId" = p.id
   cross join lateral (select coalesce((e ->> 'price')::int, p.price) price, (e ->> 'quantity')::int qty) x;
   update public."Order" set "totalAmount" = (select sum(subtotal) from public."OrderItem" where "orderId" = o.id) where id = o.id returning * into o;
-  -- Offline sales take the items out of stock straight away (website orders don't: the owner counts those by hand).
-  perform public.apply_stock_changes((select jsonb_agg(jsonb_build_object('productId', e ->> 'productId', 'type', 'ADJUSTMENT', 'delta', -(e ->> 'quantity')::int))
-    from jsonb_array_elements(p_items) e), 'Offline sale ' || o."orderNumber");
+  perform public.move_order_stock(o.id, true, 'Offline sale ' || o."orderNumber");
   return public.admin_order_json(o);
 end $$;
 
